@@ -34,9 +34,11 @@ async function refresh() {
 const save = () => localStorage.me = JSON.stringify(me);
 
 function el(tag, text, cls) { const e = document.createElement(tag); e.textContent = text || ''; if (cls) e.className = cls; return e; }
+let live = null;
 function screen(title, chat, back) {
+  if (live) { live.close(); live = null; }
   clearInterval(timer); $('main').replaceChildren(); $('title').textContent = title;
-  stopRec(); $('foot').hidden = !chat; $('back').hidden = !back; $('out').hidden = !me || back; $('title').onclick = null;
+  stopRec(); $('foot').hidden = !chat; $('back').hidden = !back; $('out').hidden = true; $('nav').hidden = !me || chat || back; $('title').onclick = null; $('calls').hidden = true;
 }
 const fail = e => alert(e instanceof TypeError ? 'به سرور وصل نشد. اینترنت یا VPN را بررسی کنید.' : e.message);
 
@@ -100,11 +102,17 @@ async function myName() {
 async function list() {
   peer = null; screen('امن');
   const search = el('input', '', 'search'), rows = el('div'); search.placeholder = 'جست‌وجو';
+  const tabs = el('div', '', 'tabs');
+  const fill = () => tabs.replaceChildren(...[null, ...folders()].map((f, i) => {
+    const b = button(f ? f.name : 'همه', () => { folder = i - 1; fill(); show(); });
+    if (folder === i - 1) b.className = 'on';
+    return b;
+  }));
   const fab = button('✎', () => sheet([['گفت‌وگوی تازه', newChat], ['گروه تازه', () => newRoom('group')],
     ['کانال تازه', () => newRoom('channel')], ['ویرایش نام من', () => myName().catch(fail)]]));
-  fab.className = 'fab'; $('main').append(search, rows, fab);
+  fab.className = 'fab'; $('main').append(search, tabs, rows, fab); fill();
   let items = [];
-  const show = () => rows.replaceChildren(...items.filter(i => i[1].includes(search.value.trim()))
+  const show = () => rows.replaceChildren(...items.filter(i => i[1].includes(search.value.trim()) && (!folders()[folder] || folders()[folder].ids.includes(i[0])))
     .map(([id, n, sub]) => row(n, sub, () => open(id, n).catch(fail))));
   search.oninput = show;
   const draw = async () => {
@@ -121,6 +129,66 @@ async function list() {
   };
   await draw();
   if (!peer) timer = setInterval(draw, 10000);
+}
+
+let folder = -1;
+// shortcut: folders and appearance are kept per device; move to the server if they must sync
+const read = (k, d) => localStorage[k] ? JSON.parse(localStorage[k]) : d;
+const folders = () => read('folders:' + me.uid, []);
+const saveFolders = f => localStorage['folders:' + me.uid] = JSON.stringify(f);
+const myChats = async () => {
+  alias = await db('aliases/' + me.uid) || {};
+  return Promise.all(Object.keys(await db('chats/' + me.uid) || {}).map(async id =>
+    [id, isRoom(id) ? (await db('rooms/' + id)).name : await nameOf(id)]));
+};
+function look() {
+  const l = read('look', {});
+  document.body.className = l.dark ? 'dark' : '';
+  document.body.style.fontSize = (l.size || 16) + 'px';
+}
+const setLook = change => { localStorage.look = JSON.stringify({...read('look', {}), ...change}); look(); };
+
+async function contacts() {
+  peer = null; screen('مخاطبان');
+  $('main').append(row('افزودن مخاطب', 'با شماره موبایل', newChat));
+  try {
+    const all = (await myChats()).filter(c => !isRoom(c[0]));
+    $('main').append(...all.map(([id, n]) => row(n, 'گفت‌وگو', () => open(id, n).catch(fail))));
+  } catch (e) { fail(e); }
+}
+async function profile() {
+  peer = null; screen('نمایهٔ من');
+  try {
+    const n = await db('names/' + me.uid) || 'بدون نام';
+    $('main').append(row(n, 'برای ویرایش نام بزنید', () => myName().then(profile).catch(fail)));
+  } catch (e) { fail(e); }
+}
+function settings() {
+  peer = null; screen('تنظیمات');
+  const l = read('look', {});
+  $('main').append(
+    row('حساب کاربری', 'نام شما', profile),
+    row('پوشه‌های گفت‌وگو', 'دسته‌بندی گفت‌وگوها', folderList),
+    row('حالت شب', l.dark ? 'روشن است' : 'خاموش است', () => { setLook({dark: !l.dark}); settings(); }),
+    row('اندازهٔ نوشته', String(l.size || 16), () => { setLook({size: (l.size || 16) >= 22 ? 14 : (l.size || 16) + 2}); settings(); }),
+    row('خروج از حساب', 'رمز ذخیره‌شده می‌ماند', () => confirm('خارج می‌شوید؟') && $('out').onclick()));
+}
+function folderList() {
+  peer = 'folders'; screen('پوشه‌ها', false, true);
+  $('main').append(row('+ پوشهٔ تازه', 'ساختن', () => {
+    const name = (prompt('نام پوشه:') || '').trim().slice(0, 20); if (!name) return;
+    saveFolders([...folders(), {name, ids: []}]); folderList();
+  }), ...folders().map((f, i) => row(f.name, f.ids.length + ' گفت‌وگو', () => sheet([
+    ['انتخاب گفت‌وگوها', () => editFolder(i).catch(fail)],
+    ['حذف پوشه', () => { saveFolders(folders().filter((_, j) => j !== i)); folder = -1; folderList(); }]]))));
+}
+async function editFolder(i) {
+  const all = await myChats(), f = folders();
+  peer = 'folders'; screen(f[i].name, false, true);
+  $('main').append(...all.map(([id, n]) => row(n, f[i].ids.includes(id) ? '✅ در پوشه' : 'برای افزودن بزنید', () => {
+    f[i].ids = f[i].ids.includes(id) ? f[i].ids.filter(x => x !== id) : [...f[i].ids, id];
+    saveFolders(f); editFolder(i).catch(fail);
+  })));
 }
 
 async function members(id, title, room) {
@@ -177,9 +245,12 @@ async function open(id, title) {
   const cid = room ? id : chatId(me.uid, id), path = 'messages/' + cid;
   const owner = room && room.owner === me.uid;
   $('foot').hidden = !!room && room.type === 'channel' && !owner;
+  $('calls').hidden = !!room;
+  $('voice').onclick = () => startCall(id, title, false);
+  $('video').onclick = () => startCall(id, title, true);
   $('title').onclick = () => room ? members(id, title, room)
     : rename(id).then(async ok => ok && open(id, await nameOf(id))).catch(fail);
-  let last = '', rev = null, busy = false, editing = null;
+  let last = '', rev = null, busy = false, again = false, editing = null;
   const changed = () => db('rev/' + cid, 'PUT', Date.now());
   const actions = (k, m) => sheet([
     ...(m.text ? [['ویرایش', () => { editing = k; $('text').value = m.text; $('text').focus(); }]] : []),
@@ -188,13 +259,16 @@ async function open(id, title) {
       try { await db(`${path}/${k}`, 'DELETE'); await changed(); await draw(); } catch (e) { fail(e); }
     }]]);
   const draw = async () => {
-    if (busy) return; busy = true;
+    if (busy) { again = true; return; } busy = true;
     try {
       // an edit or delete bumps rev, and only then is the history loaded again
-      const v = await db('rev/' + cid) || 0;
-      if (v !== rev) { rev = v; last = ''; if (peer === id) $('main').replaceChildren(); }
-      const q = last ? `&orderBy="$key"&startAt="${last}"` : '&orderBy="$key"&limitToLast=30';
-      const data = await db(path, 'GET', undefined, q) || {};
+      const fetchNew = () => db(path, 'GET', undefined, last ? `&orderBy="$key"&startAt="${last}"` : '&orderBy="$key"&limitToLast=30');
+      let [v, data] = await Promise.all([db('rev/' + cid), fetchNew()]);
+      if ((v || 0) !== rev) {
+        const reload = rev !== null; rev = v || 0;
+        if (reload) { last = ''; if (peer === id) $('main').replaceChildren(); data = await fetchNew(); }
+      }
+      data = data || {};
       for (const k of Object.keys(data).sort()) {
         if (k <= last) continue;
         const m = data[k], mine = m.from === me.uid, box = el('div', '', 'm' + (mine ? ' me' : ''));
@@ -208,7 +282,7 @@ async function open(id, title) {
         $('main').append(box); last = k; $('main').scrollTop = 1e9;
       }
     } catch (e) { $('title').textContent = 'قطع اتصال'; }
-    finally { busy = false; }
+    finally { busy = false; if (again && peer === id) { again = false; draw(); } }
   };
   const put = async content => {
     try {
@@ -222,7 +296,13 @@ async function open(id, title) {
     $('send').disabled = true;
     if (editing) {
       try { await db(`${path}/${editing}`, 'PATCH', {text, e: true}); await changed(); editing = null; $('text').value = ''; await draw(); } catch (e) { fail(e); }
-    } else if (await put({text})) $('text').value = '';
+    } else {
+      $('text').value = '';
+      const pending = el('div', text + ' ⏳', 'm me'); $('main').append(pending); $('main').scrollTop = 1e9;
+      const ok = await put({text});
+      pending.remove();
+      if (!ok) $('text').value = text;
+    }
     $('send').disabled = false;
   };
   $('photo').onclick = () => $('file').click();
@@ -232,7 +312,14 @@ async function open(id, title) {
   };
   $('mic').onclick = () => rec ? rec.stop() : record(put);
   await draw();
-  if (peer === id) timer = setInterval(draw, 3000);
+  if (peer !== id) return;
+  timer = setInterval(draw, 5000); // fallback if the stream drops
+  if (typeof EventSource !== 'undefined') {
+    // the server pushes an event as soon as the newest message changes
+    live = new EventSource(`${DB_URL}/${path}.json?auth=${me.token}&orderBy="$key"&limitToLast=1`);
+    live.addEventListener('put', draw);
+    live.addEventListener('patch', draw);
+  }
 }
 
 async function shrink(file) {
@@ -273,5 +360,102 @@ $('send').textContent = '➤';
 $('back').onclick = list;
 $('out').onclick = () => { localStorage.removeItem('me'); login(); };
 window.goBack = () => peer ? (list(), true) : false;
+look();
+$('nav').replaceChildren(...[['💬 گفت‌وگوها', list], ['👤 مخاطبان', contacts], ['⚙️ تنظیمات', settings], ['🙂 نمایه', profile]]
+  .map(([t, fn]) => button(t, fn)));
 if (localStorage.me) { me = JSON.parse(localStorage.me); list(); }
 else login();
+
+// ---- calls: WebRTC media goes device to device, the database only carries the invitation ----
+// shortcut: STUN only; add a TURN server if calls fail to connect on mobile data or VPN
+let call = null;
+async function setupCall(c, video) {
+  c.stream = await navigator.mediaDevices.getUserMedia({audio: true, video});
+  if (call !== c) return c.stream.getTracks().forEach(t => t.stop());
+  c.pc = new RTCPeerConnection({iceServers: [{urls: 'stun:stun.l.google.com:19302'}]});
+  c.stream.getTracks().forEach(t => c.pc.addTrack(t, c.stream));
+  c.local.srcObject = c.stream;
+  c.pc.ontrack = e => c.remote.srcObject = e.streams[0];
+  c.pc.onconnectionstatechange = () => {
+    if (c.pc.connectionState === 'connected') c.status.textContent = 'متصل';
+    if (c.pc.connectionState === 'failed') { alert('اتصال تماس برقرار نشد (شبکه یا VPN)'); endCall(); }
+  };
+}
+// wait until the network addresses are collected, so one message is enough
+async function localSdp(pc, desc) {
+  await pc.setLocalDescription(desc);
+  await new Promise(done => {
+    if (pc.iceGatheringState === 'complete') return done();
+    pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && done();
+    setTimeout(done, 3000);
+  });
+  return JSON.stringify(pc.localDescription);
+}
+function callScreen(c, title) {
+  c.box = el('div', '', 'call'); c.status = el('b', title);
+  c.remote = el('video'); c.local = el('video', '', 'mine'); c.bar = el('div');
+  for (const v of [c.remote, c.local]) { v.autoplay = true; v.playsInline = true; }
+  c.local.muted = true;
+  c.bar.append(button('پایان', () => endCall()));
+  c.box.append(c.status, c.remote, c.local, c.bar); document.body.append(c.box);
+}
+async function endCall(keepRemote) {
+  const c = call; if (!c) return;
+  call = null; clearInterval(c.poll);
+  if (c.stream) c.stream.getTracks().forEach(t => t.stop());
+  if (c.pc) c.pc.close();
+  c.box.remove();
+  if (!keepRemote) try { await db('calls/' + c.callee, 'DELETE'); } catch (e) {}
+}
+async function readCall(callee) {
+  try { return await db('calls/' + callee); }
+  catch (e) { if (e.message.includes('401')) return null; throw e; } // 401 = entry removed
+}
+function watch(c) {
+  let ticks = 0;
+  c.poll = setInterval(async () => {
+    try {
+      const d = await readCall(c.callee);
+      if (call !== c) return;
+      if (!d || d.id !== c.id) return endCall(true);
+      if (c.caller) {
+        if (d.answer && !c.answered) { c.answered = true; c.status.textContent = 'در حال اتصال…'; await c.pc.setRemoteDescription(JSON.parse(d.answer)); }
+        if (!c.answered && ++ticks > 30) return endCall();
+        if (++c.beat % 10 === 0) await db('calls/' + c.callee, 'PATCH', {t: {'.sv': 'timestamp'}});
+      }
+    } catch (e) {}
+  }, 1500);
+}
+async function startCall(peerId, name, video) {
+  if (call) return;
+  const c = call = {caller: true, callee: peerId, id: String(Date.now()), beat: 0};
+  callScreen(c, 'تماس با ' + name);
+  try {
+    await setupCall(c, video); if (call !== c) return;
+    const offer = await localSdp(c.pc, await c.pc.createOffer()); if (call !== c) return;
+    try { await db('calls/' + peerId, 'PUT', {from: me.uid, id: c.id, video, offer, t: {'.sv': 'timestamp'}}); }
+    catch (e) { c.invite = false; endCall(true); return alert('تماس برقرار نشد؛ شاید مخاطب مشغول است'); }
+    if (call !== c) return db('calls/' + peerId, 'DELETE');
+    watch(c);
+  } catch (e) { endCall(true); alert('دوربین یا میکروفون در دسترس نیست. اجازه بدهید و دوباره تماس بگیرید.'); }
+}
+async function checkCall() {
+  if (!me || call) return;
+  try {
+    const d = await db('calls/' + me.uid);
+    if (!d || call || Date.now() - d.t > 60000) return;
+    const c = call = {callee: me.uid, id: d.id};
+    callScreen(c, (d.video ? 'تماس تصویری از ' : 'تماس صوتی از ') + await nameOf(d.from));
+    const answer = button('پاسخ', async () => {
+      answer.remove();
+      try {
+        await setupCall(c, d.video); if (call !== c) return;
+        await c.pc.setRemoteDescription(JSON.parse(d.offer));
+        const sdp = await localSdp(c.pc, await c.pc.createAnswer());
+        if (call === c) await db(`calls/${me.uid}/answer`, 'PUT', sdp);
+      } catch (e) { endCall(); alert('پاسخ دادن ممکن نشد. دسترسی میکروفون و دوربین را بررسی کنید.'); }
+    });
+    c.bar.append(answer); watch(c);
+  } catch (e) {}
+}
+setInterval(checkCall, 3000);
