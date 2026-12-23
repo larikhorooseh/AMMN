@@ -252,12 +252,16 @@ async function open(id, title) {
     : rename(id).then(async ok => ok && open(id, await nameOf(id))).catch(fail);
   let last = '', rev = null, busy = false, again = false, editing = null;
   const changed = () => db('rev/' + cid, 'PUT', Date.now());
-  const actions = (k, m) => sheet([
-    ...(m.text ? [['ویرایش', () => { editing = k; $('text').value = m.text; $('text').focus(); }]] : []),
-    ['حذف', async () => {
-      if (!confirm('این پیام برای همه حذف شود؟')) return;
+  const hiddenKey = 'hidden:' + me.uid + ':' + cid;
+  const hidden = () => read(hiddenKey, []);
+  const actions = (k, m, box) => sheet([
+    ...(m.text ? [['کپی متن', () => navigator.clipboard.writeText(m.text).catch(() => prompt('متن پیام:', m.text))]] : []),
+    ...(m.text && m.from === me.uid ? [['ویرایش', () => { editing = k; $('text').value = m.text; $('text').focus(); }]] : []),
+    ['حذف فقط برای من', () => { localStorage[hiddenKey] = JSON.stringify([...hidden(), k]); box.remove(); }],
+    ...(m.from === me.uid ? [['حذف برای همه', async () => {
+      if (!confirm('همین یک پیام برای همه حذف شود؟')) return;
       try { await db(`${path}/${k}`, 'DELETE'); await changed(); await draw(); } catch (e) { fail(e); }
-    }]]);
+    }]] : [])]);
   const draw = async () => {
     if (busy) { again = true; return; } busy = true;
     try {
@@ -271,13 +275,18 @@ async function open(id, title) {
       data = data || {};
       for (const k of Object.keys(data).sort()) {
         if (k <= last) continue;
+        if (hidden().includes(k)) { last = k; continue; }
         const m = data[k], mine = m.from === me.uid, box = el('div', '', 'm' + (mine ? ' me' : ''));
         if (room && room.type === 'group' && !mine) box.append(el('b', await nameOf(m.from)));
         if (m.text) box.append(el('span', m.text));
         else if (m.img) { const i = el('img'); i.src = m.img; box.append(i); }
         else if (m.audio) { const a = el('audio'); a.controls = true; a.src = m.audio; box.append(a); }
         box.append(el('small', (m.e ? 'ویرایش‌شده ' : '') + new Date(m.t).toLocaleTimeString('fa-IR', {hour: '2-digit', minute: '2-digit'})));
-        if (mine) box.onclick = () => actions(k, m);
+        box.onclick = box.oncontextmenu = e => {
+          if (e && e.target && e.target.tagName === 'AUDIO') return;
+          if (e && e.preventDefault) e.preventDefault();
+          if (!document.querySelector || !document.querySelector('.veil')) actions(k, m, box);
+        };
         if (peer !== id) return;
         $('main').append(box); last = k; $('main').scrollTop = 1e9;
       }
