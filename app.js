@@ -35,7 +35,13 @@ const save = () => localStorage.me = JSON.stringify(me);
 
 function el(tag, text, cls) { const e = document.createElement(tag); e.textContent = text || ''; if (cls) e.className = cls; return e; }
 let live = null;
+const wide = () => typeof matchMedia !== 'undefined' && matchMedia('(min-width:800px)').matches;
+let sideTimer = null, testStream = null;
 function screen(title, chat, back) {
+  if (testStream) { testStream.getTracks().forEach(t => t.stop()); testStream = null; }
+  $('menu').hidden = !me || back || chat; $('find').hidden = !chat;
+  $('side').hidden = !me || !wide();
+  if (!me) { clearInterval(sideTimer); $('side').replaceChildren(); }
   if (live) { live.close(); live = null; }
   clearInterval(timer); $('main').replaceChildren(); $('title').textContent = title;
   stopRec(); $('foot').hidden = !chat; $('back').hidden = !back; $('out').hidden = true; $('nav').hidden = !me || chat || back; $('title').onclick = null; $('calls').hidden = true; setReply(null);
@@ -76,10 +82,15 @@ const nameOf = async u => alias[u] || names[u] || (names[u] = await db('names/' 
 const isRoom = id => id[0] === '-'; // uids never start with "-"
 const button = (text, fn) => { const b = el('button', text); b.onclick = fn; return b; };
 
-function sheet(options) {
-  const veil = el('div', '', 'veil'), box = el('div', '', 'sheet');
+function iconButton(t, fn) {
+  const [a, b] = t.split('|'), e = button(b || a, fn);
+  if (b) e.className = 'ic i-' + a;
+  return e;
+}
+function sheet(options, cls) {
+  const veil = el('div', '', 'veil'), box = el('div', '', cls || 'sheet');
   veil.onclick = () => veil.remove();
-  box.append(...options.map(([t, fn]) => button(t, fn)));
+  box.append(...options.map(([t, fn]) => iconButton(t, fn)));
   veil.append(box); document.body.append(veil);
 }
 function row(name, sub, fn, time) {
@@ -109,9 +120,11 @@ async function list() {
     if (folder === i - 1) b.className = 'on';
     return b;
   }));
-  const fab = button('✎', () => sheet([['گفت‌وگوی تازه', newChat], ['گروه تازه', () => newRoom('group')],
+  const fab = button('', () => sheet([['گفت‌وگوی تازه', newChat], ['گروه تازه', () => newRoom('group')],
     ['کانال تازه', () => newRoom('channel')], ['ویرایش نام من', () => myName().catch(fail)]]));
-  fab.className = 'fab'; $('main').append(search, tabs, rows, fab); fill();
+  fab.className = 'fab'; const two = wide(), host = two ? $('side') : $('main');
+  if (two) { clearInterval(sideTimer); host.replaceChildren(); $('main').append(el('div', 'یک گفت‌وگو را انتخاب کنید', 'empty')); }
+  host.append(search, tabs, rows, fab); fill();
   let items = [], round = 0;
   const last = {};
   const show = () => rows.replaceChildren(...items.filter(i => i[1].includes(search.value.trim()) && (!folders()[folder] || folders()[folder].ids.includes(i[0])))
@@ -124,6 +137,7 @@ async function list() {
       alias = await db('aliases/' + me.uid) || {};
       const ids = Object.keys(await db('chats/' + me.uid) || {});
       items = await Promise.all(ids.map(async id => {
+        if (id === me.uid) return [id, 'پیام‌های ذخیره‌شده', 'یادداشت‌های خودم'];
         if (!isRoom(id)) return [id, await nameOf(id), 'گفت‌وگوی خصوصی'];
         const r = await db('rooms/' + id);
         return [id, r.name, r.type === 'channel' ? '📢 کانال' : '👥 گروه'];
@@ -133,11 +147,12 @@ async function list() {
         const d = await db('messages/' + (isRoom(id) ? id : chatId(me.uid, id)), 'GET', undefined, '&orderBy="$key"&limitToLast=1');
         last[id] = Object.values(d || {})[0];
       }));
-      if (!peer) show();
+      if (two || !peer) show();
     } catch (e) { rows.textContent = 'اتصال برقرار نشد: ' + e.message; }
   };
   await draw();
-  if (!peer) timer = setInterval(() => document.hidden || draw(), 30000);
+  if (two) sideTimer = setInterval(() => document.hidden || !me || draw(), 30000);
+  else if (!peer) timer = setInterval(() => document.hidden || draw(), 30000);
 }
 
 let folder = -1;
@@ -206,6 +221,10 @@ function settings() {
     row('حالت شب', l.dark ? 'روشن است' : 'خاموش است', () => { setLook({dark: !l.dark}); settings(); }),
     row('اندازهٔ نوشته', String(l.size || 16), () => { setLook({size: (l.size || 16) >= 22 ? 14 : (l.size || 16) + 2}); settings(); }));
   section('گفت‌وگوها', row('پوشه‌ها', 'دسته‌بندی گفت‌وگوها', folderList));
+  section('اعلان و صدا', row('صدای پیام تازه', l.sound === false ? 'خاموش' : 'روشن (وقتی گفت‌وگو باز است)', () => { setLook({sound: l.sound === false}); settings(); }));
+  section('ارسال', row('کلید ارسال', l.ctrl ? 'Ctrl + Enter' : 'Enter', () => { setLook({ctrl: !l.ctrl}); settings(); }));
+  section('میکروفون و دوربین', row('آزمایش دستگاه‌ها', 'دیدن تصویر دوربین', () => deviceTest().catch(() => alert('دسترسی داده نشد'))));
+  section('راهنما', row('پرسش‌های رایج', 'طرز استفاده', () => alert('✎ گفت‌وگو یا گروه تازه می‌سازد. روی هر پیام بزنید تا منوی آن باز شود.')));
   section('حریم خصوصی و امنیت',
     row('پاک کردن رمز ذخیره‌شده', 'از این دستگاه', () => { delete localStorage.cred; alert('پاک شد'); }),
     row('رمزنگاری', 'پیام‌ها رمزنگاری سرتاسری ندارند', () => alert('پیام‌ها برای مدیر سرور قابل خواندن‌اند. اطلاعات حساس نفرستید.')));
@@ -283,12 +302,12 @@ async function open(id, title) {
   const cid = room ? id : chatId(me.uid, id), path = 'messages/' + cid;
   const owner = room && room.owner === me.uid;
   $('foot').hidden = !!room && room.type === 'channel' && !owner;
-  $('calls').hidden = !!room;
+  $('calls').hidden = !!room || id === me.uid;
   $('voice').onclick = () => startCall(id, title, false);
   $('video').onclick = () => startCall(id, title, true);
-  $('title').onclick = () => room ? members(id, title, room)
+  if (id !== me.uid) $('title').onclick = () => room ? members(id, title, room)
     : rename(id).then(async ok => ok && open(id, await nameOf(id))).catch(fail);
-  let last = '', rev = null, busy = false, again = false, editing = null;
+  let last = '', rev = null, busy = false, again = false, editing = null, day = '', loaded = false;
   const changed = () => db('rev/' + cid, 'PUT', Date.now());
   const hiddenKey = 'hidden:' + me.uid + ':' + cid;
   const hidden = () => read(hiddenKey, []);
@@ -313,6 +332,7 @@ async function open(id, title) {
         if (reload) { last = ''; if (peer === id) $('main').replaceChildren(); data = await fetchNew(); }
       }
       data = data || {};
+      if (!last) day = '';
       for (const k of Object.keys(data).sort()) {
         if (k <= last) continue;
         if (hidden().includes(k)) { last = k; continue; }
@@ -330,10 +350,13 @@ async function open(id, title) {
           if (!document.querySelector || !document.querySelector('.veil')) actions(k, m, box);
         };
         if (peer !== id) return;
+        const d = new Date(m.t).toLocaleDateString('fa-IR', {month: 'long', day: 'numeric'});
+        if (d !== day) { day = d; $('main').append(el('div', d, 'day')); }
+        if (loaded && !mine && read('look', {}).sound !== false) beep();
         $('main').append(box); last = k; $('main').scrollTop = 1e9;
       }
     } catch (e) { $('title').textContent = 'قطع اتصال'; }
-    finally { busy = false; if (again && peer === id) { again = false; draw(); } }
+    finally { loaded = true; busy = false; if (again && peer === id) { again = false; draw(); } }
   };
   const put = async content => {
     try {
@@ -356,6 +379,11 @@ async function open(id, title) {
       if (!ok) $('text').value = text;
     }
     $('send').disabled = false;
+  };
+  $('text').onkeydown = e => { if (e.key === 'Enter' && (!read('look', {}).ctrl || e.ctrlKey)) $('send').onclick(); };
+  $('find').onclick = () => {
+    const q = prompt('جست‌وجو در این گفت‌وگو (خالی = همه):'); if (q === null) return;
+    for (const b of $('main').children) b.style.display = !q || b.textContent.includes(q) ? '' : 'none';
   };
   $('photo').onclick = () => $('file').click();
   $('file').onchange = async () => {
@@ -397,13 +425,13 @@ async function record(put) {
     const limit = setTimeout(() => r.state !== 'inactive' && r.stop(), 60000);
     r.ondataavailable = e => parts.push(e.data);
     r.onstop = () => {
-      clearTimeout(limit); stream.getTracks().forEach(t => t.stop()); rec = null; $('mic').textContent = '🎤';
+      clearTimeout(limit); stream.getTracks().forEach(t => t.stop()); rec = null; $('mic').className = '';
       if (r.cancel || peer !== chat) return;
       const f = new FileReader();
       f.onload = () => f.result.length < 390000 ? put({audio: f.result}) : alert('صدا بیش از حد طولانی است');
       f.readAsDataURL(new Blob(parts, {type}));
     };
-    r.start(); rec = r; $('mic').textContent = '⏹';
+    r.start(); rec = r; $('mic').className = 'rec';
     if (peer !== chat) stopRec();
   } catch (e) { alert('میکروفون در دسترس نیست. اجازه بدهید و دوباره 🎤 را بزنید.'); }
 }
@@ -413,8 +441,8 @@ $('back').onclick = list;
 $('out').onclick = () => { localStorage.removeItem('me'); login(); };
 window.goBack = () => peer ? (list(), true) : false;
 look();
-$('nav').replaceChildren(...[['💬 گفت‌وگوها', list], ['👤 مخاطبان', contacts], ['⚙️ تنظیمات', settings], ['🙂 نمایه', profile]]
-  .map(([t, fn]) => button(t, fn)));
+$('nav').replaceChildren(...[['chat|گفت‌وگوها', list], ['user|مخاطبان', contacts], ['gear|تنظیمات', settings], ['user|نمایه', profile]]
+  .map(([t, fn]) => iconButton(t, fn)));
 if (localStorage.me) { me = JSON.parse(localStorage.me); list(); }
 else login();
 
@@ -480,6 +508,7 @@ function watch(c) {
 }
 async function startCall(peerId, name, video) {
   if (call) return;
+  logCall({n: name, video, out: true});
   const c = call = {caller: true, callee: peerId, id: String(Date.now()), beat: 0};
   callScreen(c, 'تماس با ' + name);
   try {
@@ -497,7 +526,9 @@ async function checkCall() {
     const d = await db('calls/' + me.uid);
     if (!d || call || Date.now() - d.t > 60000) return;
     const c = call = {callee: me.uid, id: d.id};
-    callScreen(c, (d.video ? 'تماس تصویری از ' : 'تماس صوتی از ') + await nameOf(d.from));
+    const caller = await nameOf(d.from);
+    logCall({n: caller, video: d.video});
+    callScreen(c, (d.video ? 'تماس تصویری از ' : 'تماس صوتی از ') + caller);
     const answer = button('پاسخ', async () => {
       answer.remove();
       try {
@@ -523,3 +554,27 @@ async function listenCalls() {
 }
 setInterval(listenCalls, 60000);
 listenCalls();
+
+function beep() {
+  try {
+    const a = new AudioContext(), o = a.createOscillator(), g = a.createGain();
+    g.gain.value = 0.08; o.frequency.value = 880; o.connect(g); g.connect(a.destination);
+    o.start(); o.stop(a.currentTime + 0.15); o.onended = () => a.close();
+  } catch (e) {}
+}
+const callLog = () => read('calls:' + me.uid, []);
+const logCall = c => localStorage['calls:' + me.uid] = JSON.stringify([{...c, t: Date.now()}, ...callLog()].slice(0, 50));
+function callsPage() {
+  peer = null; screen('تماس‌ها');
+  $('main').append(...callLog().map(c => row(c.n, (c.out ? '↗ خروجی ' : '↙ ورودی ') + (c.video ? 'تصویری' : 'صوتی'), () => {}, clock(c.t))));
+}
+async function deviceTest() {
+  peer = 'test'; screen('میکروفون و دوربین', false, true);
+  const v = el('video', '', 'preview'); v.autoplay = v.muted = v.playsInline = true; $('main').append(v);
+  const stream = await navigator.mediaDevices.getUserMedia({audio: true, video: true});
+  if (peer !== 'test') return stream.getTracks().forEach(t => t.stop());
+  testStream = v.srcObject = stream;
+}
+$('menu').onclick = () => sheet([['user|نمایهٔ من', profile], ['group|گروه تازه', () => newRoom('group')], ['channel|کانال تازه', () => newRoom('channel')],
+  ['user|مخاطبان', contacts], ['call|تماس‌ها', callsPage], ['save|پیام‌های ذخیره‌شده', () => open(me.uid, 'پیام‌های ذخیره‌شده').catch(fail)],
+  ['gear|تنظیمات', settings], ['moon|حالت شب', () => setLook({dark: !read('look', {}).dark})]], 'drawer');
