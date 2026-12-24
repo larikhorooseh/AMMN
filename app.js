@@ -46,6 +46,7 @@ function screen(title, chat, back) {
   clearInterval(timer); $('main').replaceChildren(); $('title').textContent = title;
   stopRec(); $('foot').hidden = !chat; $('back').hidden = !back; $('out').hidden = true; $('nav').hidden = !me || chat || back; $('title').onclick = null; $('calls').hidden = true; setReply(null);
   $('main').className = chat ? 'chat w' + (read('look', {}).w || 0) : '';
+  $('main').style.background = chat && read('look', {}).wall ? `url(${read('look', {}).wall}) center/cover` : '';
 }
 const fail = e => alert(e instanceof TypeError ? 'به سرور وصل نشد. اینترنت یا VPN را بررسی کنید.' : e.message);
 
@@ -132,14 +133,15 @@ async function list() {
       const b = iconButton(icon + '|' + label, () => { folder = key; show(); });
       if (folder === key) b.className += ' on';
       const n = items.filter(i => unread(i[0]) && test(key)(i)).length;
-      if (n) b.append(el('s', String(n)));
+      if (n && look_().counts !== false) b.append(el('s', String(n)));
       return b;
-    }), iconButton('save|ذخیره', () => open(me.uid, 'پیام‌های ذخیره‌شده').catch(fail)));
-    rows.replaceChildren(...items.filter(i => i[1].includes(search.value.trim()) && test(folder)(i))
+    }).filter((b, i) => !(look_().hide || []).includes(tabs[i][0])), iconButton('save|ذخیره', () => open(me.uid, 'پیام‌های ذخیره‌شده').catch(fail)));
+    rows.replaceChildren(...items.filter(i => !blocked().includes(i[0]) && i[1].includes(search.value.trim()) && test(folder)(i))
       .sort((a, b) => (last[b[0]]?.t || 0) - (last[a[0]]?.t || 0))
       .map(([id, n, sub]) => {
         const r = row(n, last[id] ? snippet(last[id]) : sub, () => open(id, n).catch(fail), last[id] ? clock(last[id].t) : '');
         if (unread(id)) r.append(el('s', '●'));
+        if (!isRoom(id)) profileOf(id).then(p => paint(r.children[0], p.photo));
         r.oncontextmenu = e => {
           e.preventDefault();
           const has = favs().includes(id);
@@ -169,8 +171,8 @@ async function list() {
     } catch (e) { rows.textContent = 'اتصال برقرار نشد: ' + e.message; }
   };
   await draw();
-  if (two) sideTimer = setInterval(() => document.hidden || !me || draw(), 30000);
-  else if (!peer) timer = setInterval(() => document.hidden || draw(), 30000);
+  if (two) sideTimer = setInterval(() => document.hidden || !me || draw(), look_().eco ? 90000 : 30000);
+  else if (!peer) timer = setInterval(() => document.hidden || draw(), look_().eco ? 90000 : 30000);
 }
 
 let folder = 'all';
@@ -185,8 +187,10 @@ const myChats = async () => {
 };
 function look() {
   const l = read('look', {});
-  document.body.className = (l.dark ? 'dark ' : '') + (l.still ? 'still ' : '') + 't' + (l.theme || 0);
+  const dark = l.auto && typeof matchMedia !== 'undefined' ? matchMedia('(prefers-color-scheme: dark)').matches : l.dark;
+  document.body.className = (dark ? 'dark ' : '') + (l.still ? 'still ' : '') + (l.big === false ? '' : 'big ') + 't' + (l.theme || 0);
   document.body.style.fontSize = (l.size || 16) + 'px';
+  document.body.style.fontFamily = ['', 'Tahoma', 'serif'][l.font || 0];
 }
 const setLook = change => { localStorage.look = JSON.stringify({...read('look', {}), ...change}); look(); };
 
@@ -233,7 +237,7 @@ const myPhone = () => {
 function meHeader() {
   const box = el('div', '', 'me-head'), av = el('span', '؟', 'av'), name = el('b', '…');
   box.append(av, name, el('small', myPhone()));
-  db('names/' + me.uid).then(n => { name.textContent = n || 'بدون نام'; av.textContent = [...(n || '؟')][0]; }).catch(() => {});
+  db('names/' + me.uid).then(async n => { name.textContent = n || 'بدون نام'; av.textContent = [...(n || '؟')][0]; paint(av, (await profileOf(me.uid)).photo); }).catch(() => {});
   return box;
 }
 function item(icon, label, fn, value) {
@@ -248,33 +252,6 @@ function page(title, ...parts) {
 const flip = (key, again, def) => () => { setLook({[key]: !(read('look', {})[key] ?? def)}); again(); };
 const cycle = (key, n, again) => () => { setLook({[key]: ((read('look', {})[key] || 0) + 1) % n}); again(); };
 const onOff = v => v ? 'روشن' : 'خاموش';
-function accountPage() {
-  page('حساب کاربری من', meHeader(), item('edit', 'ویرایش نام', () => myName().then(accountPage).catch(fail)),
-    item('end', 'خروج از حساب', () => confirm('خارج می‌شوید؟') && $('out').onclick()));
-}
-function soundPage() {
-  const on = read('look', {}).sound !== false;
-  page('اعلان‌ها و صداها', item('bell', 'صدای پیام تازه', flip('sound', soundPage, true), onOff(on)));
-}
-function privacyPage() {
-  page('حریم خصوصی و امنیت', item('lock', 'پاک کردن رمز ذخیره‌شده', () => { delete localStorage.cred; alert('پاک شد'); }),
-    item('help', 'رمزنگاری پیام‌ها', () => alert('پیام‌ها رمزنگاری سرتاسری ندارند و برای مدیر سرور قابل خواندن‌اند.')));
-}
-function chatPage() {
-  const l = read('look', {});
-  page('تنظیمات گفتگو',
-    item('star', 'رنگ برنامه', cycle('theme', 5, chatPage), ['بنفش', 'آبی', 'سبز', 'صورتی', 'نارنجی'][l.theme || 0]),
-    item('cam', 'پس‌زمینهٔ گفتگو', cycle('w', 4, chatPage), ['ساده', 'سپیده‌دم', 'دریا', 'جنگل'][l.w || 0]),
-    item('moon', 'حالت شب', flip('dark', chatPage), onOff(l.dark)),
-    item('send', 'کلید ارسال', flip('ctrl', chatPage), l.ctrl ? 'Ctrl + Enter' : 'Enter'));
-}
-function advancedPage() {
-  page('پیشرفته', item('gear', 'پاک کردن داده‌های موقت این دستگاه', () => {
-    if (!confirm('فهرست خوانده‌شده‌ها و پیام‌های پنهان‌شده پاک شود؟')) return;
-    for (const k of Object.keys(localStorage)) if (/^(seen|hidden):/.test(k)) delete localStorage[k];
-    alert('پاک شد');
-  }));
-}
 function settings() {
   const veil = el('div', '', 'veil mid'), box = el('div', '', 'dialog');
   veil.onclick = () => veil.remove();
@@ -297,8 +274,8 @@ function settings() {
     item('user', 'حساب کاربری من', accountPage), item('bell', 'اعلان‌ها و صداها', soundPage), item('lock', 'حریم خصوصی و امنیت', privacyPage),
     item('bubble', 'تنظیمات گفتگو', chatPage), item('folder', 'پوشه‌ها', folderList), item('sliders', 'پیشرفته', advancedPage),
     item('speaker', 'بلندگوها و دوربین', () => deviceTest().catch(() => alert('دسترسی داده نشد'))),
-    item('battery', 'باتری و انیمیشن‌ها', () => { flip('still', settings)(); }, look_.still ? 'بدون انیمیشن' : ''),
-    item('lang', 'زبان', () => alert('فعلاً فقط فارسی در دسترس است.'), 'فارسی'),
+    item('battery', 'باتری و انیمیشن‌ها', () => { batteryPage(); }),
+    item('lang', 'زبان', langPage, 'فارسی'),
     el('hr'), scale, el('hr'),
     item('help', 'راهنمای امن', () => alert('☰ منو را باز می‌کند. روی هر پیام بزنید تا منوی آن باز شود. گفت‌وگو را نگه دارید تا برگزیده شود.')),
     item('bulb', 'امکانات امن', () => alert('گفت‌وگو، گروه، کانال، عکس، پیام صوتی، تماس صوتی و تصویری، پوشه و برگزیده.')),
@@ -311,16 +288,7 @@ function drawer() {
     ['user|مخاطبان', contacts], ['call|تماس‌ها', callsPage], ['save|پیام‌های ذخیره‌شده', () => open(me.uid, 'پیام‌های ذخیره‌شده').catch(fail)],
     ['gear|تنظیمات', settings], ['moon|حالت شب', () => setLook({dark: !dark})]], 'drawer');
   box.prepend(meHeader()); box.children[box.children.length - 1].className += dark ? ' sw on' : ' sw';
-  box.append(el('small', 'امن — نسخهٔ ۲٫۳', 'ver'));
-}
-function folderList() {
-  peer = 'folders'; screen('پوشه‌ها', false, true);
-  $('main').append(row('+ پوشهٔ تازه', 'ساختن', () => {
-    const name = (prompt('نام پوشه:') || '').trim().slice(0, 20); if (!name) return;
-    saveFolders([...folders(), {name, ids: []}]); folderList();
-  }), ...folders().map((f, i) => row(f.name, f.ids.length + ' گفت‌وگو', () => sheet([
-    ['انتخاب گفت‌وگوها', () => editFolder(i).catch(fail)],
-    ['حذف پوشه', () => { saveFolders(folders().filter((_, j) => j !== i)); folder = 'all'; folderList(); }]]))));
+  box.append(el('small', 'امن — نسخهٔ ۲٫۴', 'ver'));
 }
 async function editFolder(i) {
   const all = await myChats(), f = folders();
@@ -423,7 +391,7 @@ async function open(id, title) {
         if (room && room.type === 'group' && !mine) box.append(el('b', await nameOf(m.from)));
         if (m.fw) box.append(el('em', 'بازارسال از ' + m.fw));
         if (m.r) box.append(el('blockquote', m.r.n + ': ' + m.r.t));
-        if (m.text) box.append(el('span', m.text));
+        if (m.text) box.append(el('span', m.text, /^(\p{Extended_Pictographic}|\uFE0F){1,6}$/u.test(m.text) ? 'emo' : ''));
         else if (m.img) { const i = el('img'); i.src = m.img; box.append(i); }
         else if (m.audio) { const a = el('audio'); a.controls = true; a.src = m.audio; box.append(a); }
         box.append(el('small', (m.e ? 'ویرایش‌شده ' : '') + new Date(m.t).toLocaleTimeString('fa-IR', {hour: '2-digit', minute: '2-digit'})));
@@ -435,7 +403,8 @@ async function open(id, title) {
         if (peer !== id) return;
         const d = new Date(m.t).toLocaleDateString('fa-IR', {month: 'long', day: 'numeric'});
         if (d !== day) { day = d; $('main').append(el('div', d, 'day')); }
-        if (loaded && !mine && read('look', {}).sound !== false) beep();
+        if (loaded && !mine) notify(room, title, m);
+        if (!mine && blocked().includes(m.from)) { last = k; continue; }
         $('main').append(box); last = k;
         localStorage['seen:' + me.uid] = JSON.stringify({...read('seen:' + me.uid, {}), [id]: m.t}); $('main').scrollTop = 1e9;
       }
@@ -515,7 +484,7 @@ function stopRec() { if (rec) { rec.cancel = true; rec.stop(); } }
 async function record(put) {
   const chat = peer;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({audio: true});
+    const stream = await navigator.mediaDevices.getUserMedia(media(false));
     const type = MediaRecorder.isTypeSupported('audio/mp4') ? 'audio/mp4' : 'audio/webm';
     const r = new MediaRecorder(stream, {mimeType: type, audioBitsPerSecond: 24000}), parts = [];
     const limit = setTimeout(() => r.state !== 'inactive' && r.stop(), 60000);
@@ -546,7 +515,7 @@ else login();
 // shortcut: STUN only; add a TURN server if calls fail to connect on mobile data or VPN
 let call = null;
 async function setupCall(c, video) {
-  c.stream = await navigator.mediaDevices.getUserMedia({audio: true, video});
+  c.stream = await navigator.mediaDevices.getUserMedia(media(video));
   if (call !== c) return c.stream.getTracks().forEach(t => t.stop());
   c.pc = new RTCPeerConnection({iceServers: [{urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302']}]});
   c.stream.getTracks().forEach(t => c.pc.addTrack(t, c.stream));
@@ -625,6 +594,7 @@ async function checkCall() {
   try {
     const d = await db('calls/' + me.uid);
     if (!d || call || Date.now() - d.t > 60000) return;
+    if (await refused(d.from)) return db('calls/' + me.uid, 'DELETE');
     const c = call = {callee: me.uid, id: d.id};
     const caller = await nameOf(d.from);
     logCall({n: caller, video: d.video});
@@ -668,11 +638,173 @@ function callsPage() {
   peer = null; screen('تماس‌ها');
   $('main').append(...callLog().map(c => row(c.n, (c.out ? '↗ خروجی ' : '↙ ورودی ') + (c.video ? 'تصویری' : 'صوتی'), () => {}, clock(c.t))));
 }
-async function deviceTest() {
-  peer = 'test'; screen('میکروفون و دوربین', false, true);
-  const v = el('video', '', 'preview'); v.autoplay = v.muted = v.playsInline = true; $('main').append(v);
-  const stream = await navigator.mediaDevices.getUserMedia({audio: true, video: true});
-  if (peer !== 'test') return stream.getTracks().forEach(t => t.stop());
-  testStream = v.srcObject = stream;
-}
 $('menu').onclick = drawer;
+
+// ---- settings sub-pages ----
+const look_ = () => read('look', {});
+let dlgEl = null;
+// options from the requested layout that do not work yet
+const LATER = {
+  'مشخصات': 'نام کاربری|افزودن حساب کاربری',
+  'اعلان‌ها و صداها': 'چشمک زدن آیکن در نوار وظیفه|مخاطب به امن پیوست|پیام‌های سنجاق شده|گفتگوهای بی‌صدا در شمارنده|گفتگوهای بی‌صدا در شمارندهٔ پوشه|اعلان‌های ویندوز|محل قرارگیری در صفحه|تعداد اعلان‌ها',
+  'حریم خصوصی و امنیت': 'تأیید دو مرحله‌ای|نشست‌های فعال|آخرین بازدید و آنلاین بودن|گروه‌ها و کانال‌ها|پیشنهاد مخاطبین پرتکرار',
+  'تنظیمات گفتگو': 'انتخاب پس‌زمینه از فایل|جایگزینی خودکار ایموجی|پیشنهاد ایموجی|پیشنهاد استیکر|استیکرهای متحرک|مدیریت بسته‌های استیکر',
+  'پیشرفته': 'مسیر دانلود|دانلودها|دانلود خودکار در گفتگوهای خصوصی|دانلود خودکار در گروه‌ها|دانلود خودکار در کانال‌ها|نوار عنوان پنجره|آیکن در نوار ساعت|آیکن تک رنگ|اجرا هنگام شروع سیستم|منوی Send to|شتاب سخت‌افزاری ویدیو|بک‌اند گرافیک|به‌روزرسانی خودکار|بررسی به‌روزرسانی|تنظیمات آزمایشی',
+  'بلندگوها و دوربین': 'دستگاه خروجی|دستگاه‌های یکسان برای تماس‌ها|تنظیمات صدای سیستم',
+  'مصرف انرژی': 'استیکرهای متحرک|ایموجی‌های متحرک|انیمیشن در گفتگوها|انیمیشن در تماس‌ها|ذخیرهٔ انرژی هنگام کم بودن باتری'
+};
+function dlg(title, ...parts) {
+  if (dlgEl) dlgEl.remove();
+  const veil = dlgEl = el('div', '', 'veil mid'), box = el('div', '', 'dialog'), head = el('div', '', 'dhead');
+  const close = () => { stopTest(); veil.remove(); };
+  head.append(button('→', () => { close(); settings(); }), el('b', title), button('✕', close));
+  const later = (LATER[title] || '').split('|').filter(Boolean);
+  if (later.length) parts.push(sec('به‌زودی تکمیل می‌شود'), ...later.map(t => item('gear', t, () => alert('این گزینه به‌زودی تکمیل می‌شود.'), 'به‌زودی')));
+  box.append(head, ...parts.filter(Boolean)); veil.append(box); document.body.append(veil);
+}
+const sec = t => el('h4', t);
+function tog(icon, label, key, def, again) {
+  const on = look_()[key] ?? def;
+  const b = item(icon, label, () => { setLook({[key]: !on}); again(); });
+  b.className += on ? ' sw on' : ' sw'; return b;
+}
+function radio(label, key, value, again) {
+  const on = (look_()[key] ?? 0) === value;
+  return button((on ? '◉ ' : '○ ') + label, () => { setLook({[key]: value}); again(); });
+}
+function picker(accept, done) {
+  const f = el('input'); f.type = 'file'; f.accept = accept;
+  f.onchange = () => f.files[0] && done(f.files[0]).catch(() => alert('عکس ذخیره نشد. قوانین Firebase را بررسی کنید.')); f.click();
+}
+async function small(file, size, q) {
+  const img = new Image(); img.src = URL.createObjectURL(file); await img.decode();
+  const k = Math.min(1, size / Math.max(img.width, img.height)), c = document.createElement('canvas');
+  c.width = img.width * k; c.height = img.height * k;
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', q);
+}
+const profiles = {};
+const profileOf = async u => profiles[u] || (profiles[u] = await db('profiles/' + u).catch(() => null) || {});
+const paint = (av, url) => { if (url) { av.style.backgroundImage = `url(${url})`; av.style.backgroundSize = 'cover'; av.textContent = ''; } };
+
+async function accountPage() {
+  const p = await profileOf(me.uid), name = await db('names/' + me.uid) || '';
+  const head = el('div', '', 'hero'), av = el('span', [...(name || '؟')][0], 'av'); paint(av, p.photo);
+  const save = async (k, v) => { await db(`profiles/${me.uid}/${k}`, 'PUT', v); delete profiles[me.uid]; await accountPage(); };
+  head.append(av, item('cam', 'تغییر عکس نمایه', () => picker('image/*', async f => save('photo', await small(f, 160, 0.7)))), el('b', name));
+  dlg('مشخصات', head,
+    item('edit', 'بیوگرافی', () => { const v = prompt('بیوگرافی:', p.bio || ''); if (v !== null) save('bio', v.slice(0, 70)).catch(fail); }, p.bio || 'افزودن'),
+    item('user', 'نام', () => myName().then(accountPage).catch(fail), name),
+    item('call', 'شماره تلفن', () => {}, myPhone()),
+    item('end', 'خروج از حساب', () => confirm('خارج می‌شوید؟') && $('out').onclick()));
+}
+function notify(room, name, m) {
+  const l = look_(), kind = !room ? 'nPriv' : room.type === 'channel' ? 'nChan' : 'nGroup';
+  if (l[kind] === false) return;
+  if (l.sound !== false) beep();
+  if (l.desk && document.hidden && typeof Notification !== 'undefined' && Notification.permission === 'granted')
+    new Notification(l.nName === false ? 'امن' : name, {body: l.nText === false ? 'پیام تازه' : snippet(m)});
+}
+function soundPage() {
+  const again = soundPage;
+  dlg('اعلان‌ها و صداها', sec('تنظیمات سراسری'),
+    typeof Notification !== 'undefined' && item('bell', 'اعلان دسکتاپ (گفت‌وگوی باز)', () => Notification.requestPermission().then(r => {
+      setLook({desk: r === 'granted' && !look_().desk}); again(); }), look_().desk ? 'روشن' : 'خاموش'),
+    tog('speaker', 'اجازهٔ صدا', 'sound', true, again), tog('user', 'نمایش نام در اعلان', 'nName', true, again), tog('chat', 'نمایش متن در اعلان', 'nText', true, again),
+    sec('اعلان‌های گفت‌وگوها'), tog('user', 'گفت‌وگوهای خصوصی', 'nPriv', true, again), tog('group', 'گروه‌ها', 'nGroup', true, again), tog('channel', 'کانال‌ها', 'nChan', true, again),
+    sec('نشانگر شمارنده'), tog('folder', 'شمارش پیام‌های خوانده‌نشده', 'counts', true, again));
+}
+const blocked = () => read('block:' + me.uid, []);
+function lockScreen() {
+  const box = el('div', '', 'call'), inp = el('input'); inp.type = 'password'; inp.placeholder = 'گذرواژهٔ محلی';
+  inp.oninput = () => inp.value === look_().pin && box.remove();
+  box.append(el('b', 'امن قفل است'), inp, button('فراموش کردم (خروج)', () => { setLook({pin: ''}); delete localStorage.cred; box.remove(); $('out').onclick(); }));
+  document.body.append(box);
+}
+async function privacyPage() {
+  const who = ['همه', 'مخاطبین من', 'هیچ‌کس'];
+  dlg('حریم خصوصی و امنیت', sec('امنیت'),
+    item('lock', 'گذرواژهٔ محلی', () => { const v = prompt('گذرواژهٔ تازه (خالی = غیرفعال):'); if (v !== null) { setLook({pin: v}); privacyPage(); } }, look_().pin ? 'فعال' : 'غیرفعال'),
+    item('end', 'کاربران مسدود', () => blockPage().catch(fail), String(blocked().length)),
+    item('lock', 'پاک کردن رمز ذخیره‌شده', () => { delete localStorage.cred; alert('پاک شد'); }),
+    sec('حریم خصوصی'), item('call', 'چه کسی تماس بگیرد', () => { setLook({callers: ((look_().callers || 0) + 1) % 3}); privacyPage(); }, who[look_().callers || 0]),
+    el('small', 'پیام‌ها رمزنگاری سرتاسری ندارند و برای مدیر سرور قابل خواندن‌اند.', 'note'));
+}
+async function blockPage() {
+  const all = (await myChats()).filter(c => !isRoom(c[0]) && c[0] !== me.uid);
+  dlg('کاربران مسدود', el('small', 'مسدودسازی فقط روی همین دستگاه است.', 'note'), ...all.map(([id, n]) => {
+    const on = blocked().includes(id);
+    return item('user', n, () => { localStorage['block:' + me.uid] = JSON.stringify(on ? blocked().filter(x => x !== id) : [...blocked(), id]); blockPage().catch(fail); }, on ? 'مسدود' : 'آزاد');
+  }));
+}
+function chatPage() {
+  const l = look_(), again = chatPage, cards = el('div', '', 'themes');
+  cards.append(...[['کلاسیک', 4, false], ['آبی', 1, false], ['سبز', 2, false], ['بنفش', 0, false], ['شب', 0, true]].map(([n, t, dark]) => {
+    const b = button(n, () => { setLook({theme: t, dark, auto: false}); again(); });
+    b.className = 'card t' + t + (dark ? ' night' : ''); return b;
+  }));
+  const fonts = ['پیش‌فرض', 'Tahoma', 'serif'];
+  dlg('تنظیمات گفتگو', sec('پوسته‌ها'), cards, sec('تنظیمات پوسته‌ها'),
+    tog('moon', 'حالت شب خودکار (مطابق دستگاه)', 'auto', false, again),
+    item('edit', 'خانوادهٔ فونت', () => { setLook({font: ((l.font || 0) + 1) % 3}); again(); }, fonts[l.font || 0]),
+    sec('پس‌زمینهٔ گفتگو'),
+    item('cam', 'انتخاب از گالری', () => picker('image/*', async f => { setLook({wall: await small(f, 1000, 0.6)}); again(); })),
+    item('star', 'پس‌زمینه‌های آماده', () => { setLook({w: ((l.w || 0) + 1) % 4, wall: ''}); again(); }, l.wall ? 'عکس شما' : ['ساده', 'سپیده‌دم', 'دریا', 'جنگل'][l.w || 0]),
+    sec('ایموجی‌ها'), tog('smile', 'ایموجی بزرگ', 'big', true, again),
+    sec('پیام‌ها'), radio('ارسال با Enter', 'ctrl', 0, again), radio('ارسال با Ctrl+Enter', 'ctrl', 1, again));
+}
+async function folderList() {
+  const all = await myChats(), l = look_(), hide = l.hide || [];
+  const count = {private: all.filter(c => !isRoom(c[0])).length};
+  const built = [['private', 'user', 'خصوصی'], ['channel', 'channel', 'کانال'], ['group', 'group', 'گروه'], ['admin', 'crown', 'مدیر'], ['unread', 'chat', 'نخوانده'], ['fav', 'star', 'برگزیده']];
+  dlg('پوشه‌ها', el('small', 'پوشه‌ها را برای دسته‌بندی گفت‌وگوها بسازید.', 'note'), sec('پوشه‌های من'),
+    ...built.map(([k, icon, n]) => item(icon, n, () => { setLook({hide: hide.includes(k) ? hide.filter(x => x !== k) : [...hide, k]}); folderList(); },
+      hide.includes(k) ? 'پنهان' : count[k] !== undefined ? count[k] + ' گفتگو' : 'نمایان')),
+    ...folders().map((f, i) => item('folder', f.name, () => sheet([['انتخاب گفت‌وگوها', () => { dlgEl.remove(); editFolder(i).catch(fail); }],
+      ['حذف پوشه', () => { saveFolders(folders().filter((_, j) => j !== i)); folder = 'all'; folderList(); }]]), f.ids.length + ' گفتگو')),
+    item('edit', 'ایجاد پوشهٔ جدید', () => { const n = (prompt('نام پوشه:') || '').trim().slice(0, 20); if (n) { saveFolders([...folders(), {name: n, ids: []}]); folderList(); } }),
+    item('gear', 'بازنشانی تمام پوشه‌ها', () => { if (confirm('همهٔ پوشه‌ها بازنشانی شوند؟')) { saveFolders([]); setLook({hide: []}); folder = 'all'; folderList(); } }));
+}
+function advancedPage() {
+  const used = Math.round(Object.keys(localStorage).reduce((n, k) => n + String(localStorage[k]).length, 0) / 1024);
+  dlg('پیشرفته', sec('داده‌ها و ذخیره‌سازی'), item('send', 'نوع اتصال', () => {}, 'HTTPS از واسط'),
+    item('save', 'فضای ذخیرهٔ محلی', () => {}, used + ' کیلوبایت'),
+    item('end', 'پاک کردن داده‌های موقت', () => { if (!confirm('فهرست خوانده‌شده‌ها و پیام‌های پنهان‌شده پاک شود؟')) return;
+      for (const k of Object.keys(localStorage)) if (/^(seen|hidden|calls):/.test(k)) delete localStorage[k]; advancedPage(); }),
+    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۲٫۴'));
+}
+function stopTest() { if (testStream) { testStream.getTracks().forEach(t => t.stop()); testStream = null; } }
+const media = video => { const l = look_(); return {audio: l.mic ? {deviceId: l.mic} : true, video: video && (l.camId ? {deviceId: l.camId} : true)}; };
+async function deviceTest() {
+  stopTest();
+  const video = el('video', '', 'preview'), level = el('meter'); video.autoplay = video.muted = video.playsInline = true; level.max = 100;
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia(media(true)); } catch (e) { setLook({mic: '', camId: ''}); throw e; }
+  testStream = video.srcObject = stream;
+  const list = await navigator.mediaDevices.enumerateDevices();
+  const choose = (kind, key, label) => {
+    const all = list.filter(d => d.kind === kind), i = all.findIndex(d => d.deviceId === look_()[key]);
+    return item(key === 'mic' ? 'mic' : 'video', label, () => { setLook({[key]: all[(i + 1) % all.length]?.deviceId || ''}); deviceTest().catch(fail); }, all[i]?.label || 'پیش‌فرض');
+  };
+  dlg('بلندگوها و دوربین', sec('میکروفون'), choose('audioinput', 'mic', 'دستگاه ورودی'), level,
+    sec('دوربین'), choose('videoinput', 'camId', 'دستگاه ورودی'), video,
+    sec('سایر تنظیمات'), tog('call', 'قبول تماس‌ها در این دستگاه', 'accept', true, () => deviceTest().catch(fail)));
+  try {
+    const a = new AudioContext(), an = a.createAnalyser(), data = new Uint8Array(an.fftSize);
+    a.createMediaStreamSource(stream).connect(an);
+    const tick_ = () => { if (testStream !== stream) return a.close(); an.getByteTimeDomainData(data); level.value = Math.max(...data.map(x => Math.abs(x - 128))) * 2; requestAnimationFrame(tick_); };
+    tick_();
+  } catch (e) {}
+}
+function batteryPage() {
+  dlg('مصرف انرژی', sec('گزینه‌های ذخیرهٔ انرژی'), tog('battery', 'بدون انیمیشن رابط کاربری', 'still', false, batteryPage),
+    tog('battery', 'ذخیرهٔ انرژی (فهرست دیرتر تازه شود)', 'eco', false, batteryPage));
+}
+function langPage() {
+  dlg('زبان', button('◉ فارسی — Persian', () => {}), button('○ English — به‌زودی', () => alert('ترجمهٔ انگلیسی هنوز آماده نیست.')));
+}
+async function refused(from) {
+  const l = look_();
+  return l.accept === false || l.callers === 2 || blocked().includes(from) || (l.callers === 1 && !(await db('chats/' + me.uid) || {})[from]);
+}
+if (localStorage.me && look_().pin) lockScreen();

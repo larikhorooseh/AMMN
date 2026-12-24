@@ -113,6 +113,11 @@ h4{margin:14px 12px 6px}.row>div{flex:1;min-width:0}.row small{white-space:nowra
 .dialog .scale-box{align-items:center;gap:10px;border:0;padding:14px 26px}.scale-box .grow{flex:1}.scale-box .ic::before{color:#666}.scale-box input.scale{flex:1;width:auto}
 .scale-box .toggle{width:38px;height:20px;padding:0;border-radius:10px;background:radial-gradient(circle at 75% 50%,#fff 7px,#999 8px)}.scale-box .toggle.on{background:radial-gradient(circle at 25% 50%,#fff 7px,var(--c) 8px)}.scale-box input.scale{flex-basis:75%}
 .dark .dialog,.dark .dialog .item,.dark .dialog .scale-box,.dark .dialog .me-head{background:#231c33;color:#eee}.dark .dialog hr,.dark .dialog .me-head{border-color:#15111f}.dark .dialog hr{background:#15111f}
+.dialog h4{margin:0;padding:14px 26px 6px;border-top:10px solid #8881}.dialog>button:not(.item){display:block;width:100%;background:none;color:inherit;text-align:right;padding:12px 26px;border-radius:0}
+.item.sw::after{content:"";margin-right:auto;flex:none;width:36px;height:18px;border-radius:10px;background:radial-gradient(circle at 75% 50%,#fff 7px,#999 8px)}.item.sw.on::after{background:radial-gradient(circle at 25% 50%,#fff 7px,var(--c) 8px)}
+.hero{display:flex;flex-direction:column;align-items:center;gap:6px}.hero .av{width:120px;height:120px;font-size:48px;background-color:#4bb34b}.hero .item{width:auto;background:none}.note{display:block;padding:10px 26px;color:#888}
+.themes{display:flex;gap:8px;padding:8px 20px}.themes .card{flex:1;height:100px;border-radius:8px;background:var(--c);color:#fff;padding:4px;display:flex;align-items:flex-end;justify-content:center}.themes .night{background:#4a5763}
+.dialog .preview,.dialog meter{display:block;width:calc(100% - 52px);margin:8px 26px}.big .m span.emo{font-size:2.4em}
 </style>
 <header><button id="menu" hidden>☰</button><button id="back" hidden>→</button><b id="title">امن</b><span id="calls" hidden><button id="voice">📞</button><button id="video">🎥</button></span><button id="find" hidden>🔍</button><button id="more" hidden>⋮</button><button id="out" hidden>خروج</button></header>
 <main id="main"></main><div id="reply" hidden></div><footer id="foot" hidden><button id="photo">📷</button><input id="text" maxlength="1900"><button id="emo">☺</button><button id="mic">🎤</button><input id="file" type="file" accept="image/*" hidden><button id="send"></button></footer>
