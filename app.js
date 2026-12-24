@@ -39,7 +39,7 @@ const wide = () => typeof matchMedia !== 'undefined' && matchMedia('(min-width:8
 let sideTimer = null, testStream = null;
 function screen(title, chat, back) {
   if (testStream) { testStream.getTracks().forEach(t => t.stop()); testStream = null; }
-  $('menu').hidden = !me || back || chat; $('find').hidden = !chat;
+  $('menu').hidden = !me || back || chat; $('find').hidden = !chat; $('more').hidden = !chat;
   $('side').hidden = !me || !wide();
   if (!me) { clearInterval(sideTimer); $('side').replaceChildren(); }
   if (live) { live.close(); live = null; }
@@ -113,34 +113,52 @@ async function myName() {
 
 async function list() {
   peer = null; screen('امن');
-  const search = el('input', '', 'search'), rows = el('div'); search.placeholder = 'جست‌وجو';
-  const tabs = el('div', '', 'tabs');
-  const fill = () => tabs.replaceChildren(...[null, ...folders()].map((f, i) => {
-    const b = button(f ? f.name : 'همه', () => { folder = i - 1; fill(); show(); });
-    if (folder === i - 1) b.className = 'on';
-    return b;
-  }));
-  const fab = button('', () => sheet([['گفت‌وگوی تازه', newChat], ['گروه تازه', () => newRoom('group')],
-    ['کانال تازه', () => newRoom('channel')], ['ویرایش نام من', () => myName().catch(fail)]]));
-  fab.className = 'fab'; const two = wide(), host = two ? $('side') : $('main');
+  const two = wide(), host = two ? $('side') : $('main');
   if (two) { clearInterval(sideTimer); host.replaceChildren(); $('main').append(el('div', 'یک گفت‌وگو را انتخاب کنید', 'empty')); }
-  host.append(search, tabs, rows, fab); fill();
+  const pane = el('div', '', 'pane'), rail = el('div', '', 'rail'), col = el('div', '', 'colm');
+  const search = el('input', '', 'search'), rows = el('div'); search.placeholder = 'جست‌وجو';
+  const fab = iconButton('', () => sheet([['گفت‌وگوی تازه', newChat], ['گروه تازه', () => newRoom('group')], ['کانال تازه', () => newRoom('channel')]]));
+  fab.className = 'fab'; col.append(search, rows); pane.append(rail, col); host.append(pane, fab);
   let items = [], round = 0;
   const last = {};
-  const show = () => rows.replaceChildren(...items.filter(i => i[1].includes(search.value.trim()) && (!folders()[folder] || folders()[folder].ids.includes(i[0])))
-    .sort((a, b) => (last[b[0]]?.t || 0) - (last[a[0]]?.t || 0))
-    .map(([id, n, sub]) => row((isRoom(id) ? (sub.includes('کانال') ? '📢 ' : '👥 ') : '') + n, last[id] ? snippet(last[id]) : sub,
-      () => open(id, n).catch(fail), last[id] ? clock(last[id].t) : '')));
-  search.oninput = show;
+  const favs = () => read('fav:' + me.uid, []);
+  const unread = id => last[id] && last[id].from !== me.uid && last[id].t > (read('seen:' + me.uid, {})[id] || 0);
+  const test = key => ([id, , , kind, own]) => key === 'all' || key === kind || (key === 'admin' && own) ||
+    (key === 'unread' && unread(id)) || (key === 'fav' && favs().includes(id)) || (folders()[key]?.ids.includes(id));
+  const show = () => {
+    const tabs = [['all', 'chat', 'همه'], ['private', 'user', 'خصوصی'], ['channel', 'channel', 'کانال'], ['group', 'group', 'گروه'],
+      ['admin', 'crown', 'مدیر'], ['unread', 'chat', 'نخوانده'], ['fav', 'star', 'برگزیده'], ...folders().map((f, i) => [String(i), 'folder', f.name])];
+    rail.replaceChildren(...tabs.map(([key, icon, label]) => {
+      const b = iconButton(icon + '|' + label, () => { folder = key; show(); });
+      if (folder === key) b.className += ' on';
+      const n = items.filter(i => unread(i[0]) && test(key)(i)).length;
+      if (n) b.append(el('s', String(n)));
+      return b;
+    }), iconButton('save|ذخیره', () => open(me.uid, 'پیام‌های ذخیره‌شده').catch(fail)));
+    rows.replaceChildren(...items.filter(i => i[1].includes(search.value.trim()) && test(folder)(i))
+      .sort((a, b) => (last[b[0]]?.t || 0) - (last[a[0]]?.t || 0))
+      .map(([id, n, sub]) => {
+        const r = row(n, last[id] ? snippet(last[id]) : sub, () => open(id, n).catch(fail), last[id] ? clock(last[id].t) : '');
+        if (unread(id)) r.append(el('s', '●'));
+        r.oncontextmenu = e => {
+          e.preventDefault();
+          const has = favs().includes(id);
+          sheet([[has ? 'حذف از برگزیده‌ها' : 'افزودن به برگزیده‌ها',
+            () => { localStorage['fav:' + me.uid] = JSON.stringify(has ? favs().filter(x => x !== id) : [...favs(), id]); show(); }]]);
+        };
+        return r;
+      }));
+  };
+  search.oninput = show; show();
   const draw = async () => {
     try {
       alias = await db('aliases/' + me.uid) || {};
       const ids = Object.keys(await db('chats/' + me.uid) || {});
       items = await Promise.all(ids.map(async id => {
-        if (id === me.uid) return [id, 'پیام‌های ذخیره‌شده', 'یادداشت‌های خودم'];
-        if (!isRoom(id)) return [id, await nameOf(id), 'گفت‌وگوی خصوصی'];
+        if (id === me.uid) return [id, 'پیام‌های ذخیره‌شده', 'یادداشت‌های خودم', 'private'];
+        if (!isRoom(id)) return [id, await nameOf(id), 'گفت‌وگوی خصوصی', 'private'];
         const r = await db('rooms/' + id);
-        return [id, r.name, r.type === 'channel' ? '📢 کانال' : '👥 گروه'];
+        return [id, r.name, r.type === 'channel' ? 'کانال' : 'گروه', r.type, r.owner === me.uid];
       }));
       // previews cost one request per chat, so they refresh every 2 minutes only
       if (round++ % 4 === 0) await Promise.all(items.map(async ([id]) => {
@@ -155,7 +173,7 @@ async function list() {
   else if (!peer) timer = setInterval(() => document.hidden || draw(), 30000);
 }
 
-let folder = -1;
+let folder = 'all';
 // shortcut: folders and appearance are kept per device; move to the server if they must sync
 const read = (k, d) => localStorage[k] ? JSON.parse(localStorage[k]) : d;
 const folders = () => read('folders:' + me.uid, []);
@@ -237,7 +255,7 @@ function folderList() {
     saveFolders([...folders(), {name, ids: []}]); folderList();
   }), ...folders().map((f, i) => row(f.name, f.ids.length + ' گفت‌وگو', () => sheet([
     ['انتخاب گفت‌وگوها', () => editFolder(i).catch(fail)],
-    ['حذف پوشه', () => { saveFolders(folders().filter((_, j) => j !== i)); folder = -1; folderList(); }]]))));
+    ['حذف پوشه', () => { saveFolders(folders().filter((_, j) => j !== i)); folder = 'all'; folderList(); }]]))));
 }
 async function editFolder(i) {
   const all = await myChats(), f = folders();
@@ -353,7 +371,8 @@ async function open(id, title) {
         const d = new Date(m.t).toLocaleDateString('fa-IR', {month: 'long', day: 'numeric'});
         if (d !== day) { day = d; $('main').append(el('div', d, 'day')); }
         if (loaded && !mine && read('look', {}).sound !== false) beep();
-        $('main').append(box); last = k; $('main').scrollTop = 1e9;
+        $('main').append(box); last = k;
+        localStorage['seen:' + me.uid] = JSON.stringify({...read('seen:' + me.uid, {}), [id]: m.t}); $('main').scrollTop = 1e9;
       }
     } catch (e) { $('title').textContent = 'قطع اتصال'; }
     finally { loaded = true; busy = false; if (again && peer === id) { again = false; draw(); } }
@@ -372,7 +391,7 @@ async function open(id, title) {
     if (editing) {
       try { await db(`${path}/${editing}`, 'PATCH', {text, e: true}); await changed(); editing = null; $('text').value = ''; await draw(); } catch (e) { fail(e); }
     } else {
-      $('text').value = '';
+      $('text').value = ''; $('text').oninput();
       const pending = el('div', text + ' ⏳', 'm me'); $('main').append(pending); $('main').scrollTop = 1e9;
       const ok = await put({text});
       pending.remove();
@@ -385,7 +404,19 @@ async function open(id, title) {
     const q = prompt('جست‌وجو در این گفت‌وگو (خالی = همه):'); if (q === null) return;
     for (const b of $('main').children) b.style.display = !q || b.textContent.includes(q) ? '' : 'none';
   };
-  $('photo').onclick = () => $('file').click();
+  const sync = () => { const has = !!$('text').value.trim(); $('send').hidden = !has; $('mic').hidden = has; };
+  $('text').oninput = $('text').onfocus = sync; sync();
+  $('photo').onclick = () => sheet([['cam|عکس', () => $('file').click()], ['pin|موقعیت مکانی', () => {
+    if (!navigator.geolocation) return alert('موقعیت در دسترس نیست');
+    navigator.geolocation.getCurrentPosition(p => put({text: `📍 https://maps.google.com/?q=${p.coords.latitude},${p.coords.longitude}`}),
+      () => alert('اجازهٔ موقعیت داده نشد'));
+  }]]);
+  $('emo').onclick = () => sheet([...'😀😂😍🥰😊😉😎🤔😢😭😡👍👎👏🙏💪❤️🔥🎉🌹✅❌'.matchAll(/\p{Extended_Pictographic}\uFE0F?/gu)]
+    .map(([e]) => [e, () => { $('text').value += e; sync(); }]), 'sheet grid');
+  $('more').onclick = () => sheet([
+    ...(id === me.uid ? [] : [[room ? 'group|اعضا' : 'edit|تغییر نام مخاطب', () => $('title').onclick()]]),
+    ...(room ? [] : [['video|تماس تصویری', () => $('video').onclick()]]),
+    ['find|جست‌وجو', () => $('find').onclick()], ['gear|پس‌زمینه و رنگ', settings]]);
   $('file').onchange = async () => {
     const f = $('file').files[0]; $('file').value = ''; if (!f) return;
     try { await put({img: await shrink(f)}); } catch (e) { fail(Error('عکس خوانده نشد')); }
@@ -454,8 +485,8 @@ async function setupCall(c, video) {
   if (call !== c) return c.stream.getTracks().forEach(t => t.stop());
   c.pc = new RTCPeerConnection({iceServers: [{urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302']}]});
   c.stream.getTracks().forEach(t => c.pc.addTrack(t, c.stream));
-  c.local.srcObject = c.stream;
-  c.pc.ontrack = e => c.remote.srcObject = e.streams[0];
+  c.local.srcObject = c.stream; if (video) c.local.className = 'mine';
+  c.pc.ontrack = e => { c.remote.srcObject = e.streams[0]; if (video) c.remote.className = 'full'; };
   c.pc.onconnectionstatechange = () => {
     if (c.pc.connectionState === 'connected') c.status.textContent = 'متصل';
     if (c.pc.connectionState === 'failed') { alert('اتصال تماس برقرار نشد (شبکه یا VPN)'); endCall(); }
@@ -471,13 +502,17 @@ async function localSdp(pc, desc) {
   });
   return JSON.stringify(pc.localDescription);
 }
-function callScreen(c, title) {
-  c.box = el('div', '', 'call'); c.status = el('b', title);
-  c.remote = el('video'); c.local = el('video', '', 'mine'); c.bar = el('div');
+function callScreen(c, name, status, video) {
+  c.box = el('div', '', 'call'); c.status = el('small', status);
+  c.remote = el('video', '', 'off'); c.local = el('video', '', 'off'); c.bar = el('div', '', 'bar');
   for (const v of [c.remote, c.local]) { v.autoplay = true; v.playsInline = true; }
   c.local.muted = true;
-  c.bar.append(button('پایان', () => endCall()));
-  c.box.append(c.status, c.remote, c.local, c.bar); document.body.append(c.box);
+  const toggle = (b, kind) => { for (const t of c.stream ? c.stream.getTracks() : []) if (t.kind === kind) { t.enabled = !t.enabled; b.className = b.className.replace(' on', '') + (t.enabled ? '' : ' on'); } };
+  const mute = iconButton('mic|بی‌صدا', () => toggle(mute, 'audio')), end = iconButton('end|پایان', () => endCall());
+  end.className += ' end'; c.bar.append(mute);
+  if (video) { const cam = iconButton('video|دوربین', () => toggle(cam, 'video')); c.bar.append(cam); }
+  c.bar.append(end);
+  c.box.append(c.remote, c.local, el('span', [...name][0], 'av'), el('b', name), c.status, c.bar); document.body.append(c.box);
 }
 async function endCall(keepRemote) {
   const c = call; if (!c) return;
@@ -510,7 +545,7 @@ async function startCall(peerId, name, video) {
   if (call) return;
   logCall({n: name, video, out: true});
   const c = call = {caller: true, callee: peerId, id: String(Date.now()), beat: 0};
-  callScreen(c, 'تماس با ' + name);
+  callScreen(c, name, video ? 'در حال تماس تصویری…' : 'در حال تماس…', video);
   try {
     await setupCall(c, video); if (call !== c) return;
     const offer = await localSdp(c.pc, await c.pc.createOffer()); if (call !== c) return;
@@ -528,8 +563,8 @@ async function checkCall() {
     const c = call = {callee: me.uid, id: d.id};
     const caller = await nameOf(d.from);
     logCall({n: caller, video: d.video});
-    callScreen(c, (d.video ? 'تماس تصویری از ' : 'تماس صوتی از ') + caller);
-    const answer = button('پاسخ', async () => {
+    callScreen(c, caller, d.video ? 'تماس تصویری ورودی' : 'تماس صوتی ورودی', d.video);
+    const answer = iconButton('call|پاسخ', async () => {
       answer.remove();
       try {
         await setupCall(c, d.video); if (call !== c) return;
@@ -538,7 +573,7 @@ async function checkCall() {
         if (call === c) await db(`calls/${me.uid}/answer`, 'PUT', sdp);
       } catch (e) { endCall(); alert('پاسخ دادن ممکن نشد. دسترسی میکروفون و دوربین را بررسی کنید.'); }
     });
-    c.bar.append(answer); watch(c);
+    answer.className += ' ok'; c.bar.append(answer); watch(c);
   } catch (e) {}
 }
 // incoming calls arrive on a stream; it is reopened once a minute because tokens expire
