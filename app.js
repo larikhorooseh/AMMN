@@ -28,7 +28,7 @@ async function db(path, method = 'GET', body, query = '', retry = true) {
   return readJson(r);
 }
 async function refresh() {
-  const j = await post('https://securetoken.googleapis.com/v1/token?key=' + API_KEY, {grant_type: 'refresh_token', refresh_token: me.refresh});
+  const j = await post(TOKEN_URL + '/v1/token?key=' + API_KEY, {grant_type: 'refresh_token', refresh_token: me.refresh});
   me.token = j.id_token; me.refresh = j.refresh_token; save();
 }
 const save = () => localStorage.me = JSON.stringify(me);
@@ -38,7 +38,8 @@ let live = null;
 function screen(title, chat, back) {
   if (live) { live.close(); live = null; }
   clearInterval(timer); $('main').replaceChildren(); $('title').textContent = title;
-  stopRec(); $('foot').hidden = !chat; $('back').hidden = !back; $('out').hidden = true; $('nav').hidden = !me || chat || back; $('title').onclick = null; $('calls').hidden = true;
+  stopRec(); $('foot').hidden = !chat; $('back').hidden = !back; $('out').hidden = true; $('nav').hidden = !me || chat || back; $('title').onclick = null; $('calls').hidden = true; setReply(null);
+  $('main').className = chat ? 'chat w' + (read('look', {}).w || 0) : '';
 }
 const fail = e => alert(e instanceof TypeError ? 'به سرور وصل نشد. اینترنت یا VPN را بررسی کنید.' : e.message);
 
@@ -55,14 +56,14 @@ function login() {
   const go = isNew => async () => {
     try {
       if (isNew && !name.value.trim()) throw Error('نام را بنویسید');
-      const j = await post(`https://identitytoolkit.googleapis.com/v1/accounts:${isNew ? 'signUp' : 'signInWithPassword'}?key=${API_KEY}`,
+      const j = await post(`${AUTH_URL}/v1/accounts:${isNew ? 'signUp' : 'signInWithPassword'}?key=${API_KEY}`,
         {email: phoneMail(mail.value), password: pass.value, returnSecureToken: true});
       me = {uid: j.localId, token: j.idToken, refresh: j.refreshToken}; save();
       if (keep.checked) localStorage.cred = JSON.stringify([mail.value, pass.value]); else delete localStorage.cred;
       if (name.value.trim()) await db('names/' + me.uid, 'PUT', name.value.trim().slice(0, 40));
       const key = 'emails/' + emailKey(phoneMail(mail.value));
       if (!await db(key)) await db(key, 'PUT', me.uid);
-      list();
+      list(); listenCalls();
     } catch (e) { fail(e); }
   };
   const a = el('button', 'ورود'), b = el('button', 'ثبت‌نام'); a.onclick = go(false); b.onclick = go(true);
@@ -81,10 +82,10 @@ function sheet(options) {
   box.append(...options.map(([t, fn]) => button(t, fn)));
   veil.append(box); document.body.append(veil);
 }
-function row(name, sub, fn) {
+function row(name, sub, fn, time) {
   const r = el('div', '', 'row'), av = el('span', [...name.replace(/^\W+ /u, '')][0] || '؟', 'av'), t = el('div');
   av.style.background = `hsl(${[...name].reduce((n, c) => n + c.codePointAt(0), 0) * 37 % 360} 55% 55%)`;
-  t.append(el('b', name), el('small', sub)); r.append(av, t); r.onclick = fn; return r;
+  t.append(el('b', name), el('small', sub)); r.append(av, t); if (time) r.append(el('i', time)); r.onclick = fn; return r;
 }
 async function rename(uid) {
   const n = prompt('نامی که می‌خواهید برای این شخص ببینید (خالی = نام خودش):', alias[uid] || '');
@@ -111,9 +112,12 @@ async function list() {
   const fab = button('✎', () => sheet([['گفت‌وگوی تازه', newChat], ['گروه تازه', () => newRoom('group')],
     ['کانال تازه', () => newRoom('channel')], ['ویرایش نام من', () => myName().catch(fail)]]));
   fab.className = 'fab'; $('main').append(search, tabs, rows, fab); fill();
-  let items = [];
+  let items = [], round = 0;
+  const last = {};
   const show = () => rows.replaceChildren(...items.filter(i => i[1].includes(search.value.trim()) && (!folders()[folder] || folders()[folder].ids.includes(i[0])))
-    .map(([id, n, sub]) => row(n, sub, () => open(id, n).catch(fail))));
+    .sort((a, b) => (last[b[0]]?.t || 0) - (last[a[0]]?.t || 0))
+    .map(([id, n, sub]) => row((isRoom(id) ? (sub.includes('کانال') ? '📢 ' : '👥 ') : '') + n, last[id] ? snippet(last[id]) : sub,
+      () => open(id, n).catch(fail), last[id] ? clock(last[id].t) : '')));
   search.oninput = show;
   const draw = async () => {
     try {
@@ -124,11 +128,16 @@ async function list() {
         const r = await db('rooms/' + id);
         return [id, r.name, r.type === 'channel' ? '📢 کانال' : '👥 گروه'];
       }));
+      // previews cost one request per chat, so they refresh every 2 minutes only
+      if (round++ % 4 === 0) await Promise.all(items.map(async ([id]) => {
+        const d = await db('messages/' + (isRoom(id) ? id : chatId(me.uid, id)), 'GET', undefined, '&orderBy="$key"&limitToLast=1');
+        last[id] = Object.values(d || {})[0];
+      }));
       if (!peer) show();
     } catch (e) { rows.textContent = 'اتصال برقرار نشد: ' + e.message; }
   };
   await draw();
-  if (!peer) timer = setInterval(draw, 10000);
+  if (!peer) timer = setInterval(() => document.hidden || draw(), 30000);
 }
 
 let folder = -1;
@@ -143,7 +152,7 @@ const myChats = async () => {
 };
 function look() {
   const l = read('look', {});
-  document.body.className = l.dark ? 'dark' : '';
+  document.body.className = (l.dark ? 'dark ' : '') + 't' + (l.theme || 0);
   document.body.style.fontSize = (l.size || 16) + 'px';
 }
 const setLook = change => { localStorage.look = JSON.stringify({...read('look', {}), ...change}); look(); };
@@ -163,15 +172,44 @@ async function profile() {
     $('main').append(row(n, 'برای ویرایش نام بزنید', () => myName().then(profile).catch(fail)));
   } catch (e) { fail(e); }
 }
+const clock = t => new Date(t).toLocaleTimeString('fa-IR', {hour: '2-digit', minute: '2-digit'});
+const snippet = m => (m.text || (m.img ? '📷 عکس' : m.audio ? '🎤 پیام صوتی' : '')).slice(0, 40);
+let replyTo = null;
+function setReply(r) {
+  replyTo = r; $('reply').hidden = !r;
+  $('reply').textContent = r ? '↩ ' + r.n + ': ' + r.t + '  ✕' : '';
+  $('reply').onclick = () => setReply(null);
+}
+async function forward(m) {
+  try {
+    const all = await myChats();
+    sheet(all.map(([id, n]) => [n, async () => {
+      try {
+        const {from, t, r, e, ...content} = m;
+        await db('messages/' + (isRoom(id) ? id : chatId(me.uid, id)), 'POST',
+          {...content, fw: content.fw || (from === me.uid ? 'شما' : await nameOf(from)), from: me.uid, t: Date.now()});
+        if (!isRoom(id)) await db(`chats/${id}/${me.uid}`, 'PUT', true);
+        alert('بازارسال شد');
+      } catch (x) { fail(x); }
+    }]));
+  } catch (x) { fail(x); }
+}
 function settings() {
   peer = null; screen('تنظیمات');
-  const l = read('look', {});
-  $('main').append(
-    row('حساب کاربری', 'نام شما', profile),
-    row('پوشه‌های گفت‌وگو', 'دسته‌بندی گفت‌وگوها', folderList),
+  const l = read('look', {}), themes = ['بنفش', 'آبی', 'سبز', 'صورتی', 'نارنجی'], walls = ['ساده', 'سپیده‌دم', 'دریا', 'جنگل'];
+  const section = (title, ...rows) => $('main').append(el('h4', title), ...rows);
+  const next = (key, list) => () => { setLook({[key]: ((l[key] || 0) + 1) % list.length}); settings(); };
+  section('حساب', row('نمایهٔ من', 'نام شما', profile));
+  section('ظاهر',
+    row('رنگ برنامه', themes[l.theme || 0], next('theme', themes)),
+    row('پس‌زمینهٔ گفت‌وگو', walls[l.w || 0], next('w', walls)),
     row('حالت شب', l.dark ? 'روشن است' : 'خاموش است', () => { setLook({dark: !l.dark}); settings(); }),
-    row('اندازهٔ نوشته', String(l.size || 16), () => { setLook({size: (l.size || 16) >= 22 ? 14 : (l.size || 16) + 2}); settings(); }),
-    row('خروج از حساب', 'رمز ذخیره‌شده می‌ماند', () => confirm('خارج می‌شوید؟') && $('out').onclick()));
+    row('اندازهٔ نوشته', String(l.size || 16), () => { setLook({size: (l.size || 16) >= 22 ? 14 : (l.size || 16) + 2}); settings(); }));
+  section('گفت‌وگوها', row('پوشه‌ها', 'دسته‌بندی گفت‌وگوها', folderList));
+  section('حریم خصوصی و امنیت',
+    row('پاک کردن رمز ذخیره‌شده', 'از این دستگاه', () => { delete localStorage.cred; alert('پاک شد'); }),
+    row('رمزنگاری', 'پیام‌ها رمزنگاری سرتاسری ندارند', () => alert('پیام‌ها برای مدیر سرور قابل خواندن‌اند. اطلاعات حساس نفرستید.')));
+  section('خروج', row('خروج از حساب', 'رمز ذخیره‌شده می‌ماند', () => confirm('خارج می‌شوید؟') && $('out').onclick()));
 }
 function folderList() {
   peer = 'folders'; screen('پوشه‌ها', false, true);
@@ -255,6 +293,8 @@ async function open(id, title) {
   const hiddenKey = 'hidden:' + me.uid + ':' + cid;
   const hidden = () => read(hiddenKey, []);
   const actions = (k, m, box) => sheet([
+    ['پاسخ', async () => { setReply({n: m.from === me.uid ? 'شما' : await nameOf(m.from), t: snippet(m)}); $('text').focus(); }],
+    ['بازارسال', () => forward(m)],
     ...(m.text ? [['کپی متن', () => navigator.clipboard.writeText(m.text).catch(() => prompt('متن پیام:', m.text))]] : []),
     ...(m.text && m.from === me.uid ? [['ویرایش', () => { editing = k; $('text').value = m.text; $('text').focus(); }]] : []),
     ['حذف فقط برای من', () => { localStorage[hiddenKey] = JSON.stringify([...hidden(), k]); box.remove(); }],
@@ -278,6 +318,8 @@ async function open(id, title) {
         if (hidden().includes(k)) { last = k; continue; }
         const m = data[k], mine = m.from === me.uid, box = el('div', '', 'm' + (mine ? ' me' : ''));
         if (room && room.type === 'group' && !mine) box.append(el('b', await nameOf(m.from)));
+        if (m.fw) box.append(el('em', 'بازارسال از ' + m.fw));
+        if (m.r) box.append(el('blockquote', m.r.n + ': ' + m.r.t));
         if (m.text) box.append(el('span', m.text));
         else if (m.img) { const i = el('img'); i.src = m.img; box.append(i); }
         else if (m.audio) { const a = el('audio'); a.controls = true; a.src = m.audio; box.append(a); }
@@ -295,7 +337,8 @@ async function open(id, title) {
   };
   const put = async content => {
     try {
-      await db(path, 'POST', {from: me.uid, t: Date.now(), ...content});
+      await db(path, 'POST', {from: me.uid, t: Date.now(), ...(replyTo && {r: replyTo}), ...content});
+      setReply(null);
       if (!room) await db(`chats/${id}/${me.uid}`, 'PUT', true);
       await draw(); return true;
     } catch (e) { fail(e); }
@@ -322,7 +365,7 @@ async function open(id, title) {
   $('mic').onclick = () => rec ? rec.stop() : record(put);
   await draw();
   if (peer !== id) return;
-  timer = setInterval(draw, 5000); // fallback if the stream drops
+  timer = setInterval(() => document.hidden || draw(), 20000); // fallback if the stream drops
   if (typeof EventSource !== 'undefined') {
     // the server pushes an event as soon as the newest message changes
     live = new EventSource(`${DB_URL}/${path}.json?auth=${me.token}&orderBy="$key"&limitToLast=1`);
@@ -381,7 +424,7 @@ let call = null;
 async function setupCall(c, video) {
   c.stream = await navigator.mediaDevices.getUserMedia({audio: true, video});
   if (call !== c) return c.stream.getTracks().forEach(t => t.stop());
-  c.pc = new RTCPeerConnection({iceServers: [{urls: 'stun:stun.l.google.com:19302'}]});
+  c.pc = new RTCPeerConnection({iceServers: [{urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302']}]});
   c.stream.getTracks().forEach(t => c.pc.addTrack(t, c.stream));
   c.local.srcObject = c.stream;
   c.pc.ontrack = e => c.remote.srcObject = e.streams[0];
@@ -467,4 +510,16 @@ async function checkCall() {
     c.bar.append(answer); watch(c);
   } catch (e) {}
 }
-setInterval(checkCall, 3000);
+// incoming calls arrive on a stream; it is reopened once a minute because tokens expire
+let ring = null;
+async function listenCalls() {
+  if (ring) { ring.close(); ring = null; }
+  if (!me) return;
+  await checkCall();
+  if (typeof EventSource === 'undefined' || !me) return;
+  ring = new EventSource(`${DB_URL}/calls/${me.uid}.json?auth=${me.token}`);
+  ring.addEventListener('put', checkCall);
+  ring.addEventListener('patch', checkCall);
+}
+setInterval(listenCalls, 60000);
+listenCalls();

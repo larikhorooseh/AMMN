@@ -1,3 +1,6 @@
-// این دو مقدار از پروژهٔ Firebase می‌آیند؛ تا خالی‌اند برنامه در حالت نمایشی است
+// ارتباط از طریق واسط Cloudflare
 const API_KEY = "AIzaSyDS7GbF9fdr7llYEV207_dvbwCDa--z2jY";
-const DB_URL = "https://ammn-9632f-default-rtdb.asia-southeast1.firebasedatabase.app";
+const RELAY = "https://ammn.larikhorooseh.workers.dev";
+const AUTH_URL = RELAY + "/auth";
+const TOKEN_URL = RELAY + "/token";
+const DB_URL = RELAY + "/db";

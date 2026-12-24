@@ -20,8 +20,15 @@ nav{display:flex;background:#fff;padding-bottom:env(safe-area-inset-bottom)}nav 
 #calls[hidden]{display:none}.call{position:fixed;inset:0;z-index:9;background:#1b1230;color:#fff;display:flex;flex-direction:column;align-items:center;gap:10px;padding:24px}
 .call video{width:100%;flex:1;min-height:0}.call video.mine{position:absolute;width:30%;height:22%;left:12px;bottom:100px;flex:none}.call div{display:flex;gap:18px;z-index:1}.call button{padding:14px 30px}
 .m{user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;cursor:pointer}
+.t0{--c:#6a35b5;--l:#e5d6ff}.t1{--c:#2a7bbd;--l:#d3ebff}.t2{--c:#23875a;--l:#d4f3df}.t3{--c:#c2397a;--l:#ffdbec}.t4{--c:#c8661b;--l:#ffe4cc}
+header,button,nav button.on{background:var(--c)}.fab{background:var(--c)}.me,.tabs button.on{background:var(--l)}.m b,.tabs button.on,h4{color:var(--c)}header button,nav button{background:none}
+h4{margin:14px 12px 6px}.row>div{flex:1;min-width:0}.row small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.row i{font-style:normal;color:#999;font-size:12px}
+.m em{display:block;color:var(--c);font-size:13px}.m blockquote{margin:2px 0 5px;padding:2px 8px;border-right:3px solid var(--c);font-size:13px;opacity:.8}
+#reply{background:var(--l);color:#222;padding:8px 14px}#reply[hidden]{display:none}
+.w1{background:linear-gradient(160deg,#ffe1c4,#d9ccff)}.w2{background:linear-gradient(160deg,#c6ecff,#9cc5e8)}.w3{background:linear-gradient(160deg,#dcf2c8,#a7d6b8)}.dark .w1,.dark .w2,.dark .w3{filter:brightness(.55)}
+.dark .me{background:#3d3550}.dark .tabs button.on{background:var(--c);color:#fff}
 </style>
 <header><button id="back" hidden>→</button><b id="title">امن</b><span id="calls" hidden><button id="voice">📞</button><button id="video">🎥</button></span><button id="out" hidden>خروج</button></header>
-<main id="main"></main><footer id="foot" hidden><button id="photo">📷</button><input id="text" maxlength="1900"><button id="mic">🎤</button><input id="file" type="file" accept="image/*" hidden><button id="send"></button></footer>
+<main id="main"></main><div id="reply" hidden></div><footer id="foot" hidden><button id="photo">📷</button><input id="text" maxlength="1900"><button id="mic">🎤</button><input id="file" type="file" accept="image/*" hidden><button id="send"></button></footer>
 <nav id="nav" hidden></nav>
 <script src="config.js"></script><script src="app.js"></script></html>
