@@ -242,7 +242,7 @@ function item(icon, label, fn, value) {
   return b;
 }
 function page(title, ...parts) {
-  peer = 'sub'; screen(title, false, true); $('back').onclick = settings;
+  peer = 'sub'; screen(title, false, true); $('back').onclick = () => { list(); settings(); };
   $('main').append(...parts);
 }
 const flip = (key, again, def) => () => { setLook({[key]: !(read('look', {})[key] ?? def)}); again(); };
@@ -276,19 +276,34 @@ function advancedPage() {
   }));
 }
 function settings() {
-  peer = null; screen('تنظیمات');
-  const size = read('look', {}).size || 16, slider = el('input', '', 'scale'), pct = el('i', Math.round(size / 16 * 100) + '%');
-  slider.type = 'range'; slider.min = 14; slider.max = 24; slider.value = size;
+  const veil = el('div', '', 'veil mid'), box = el('div', '', 'dialog');
+  veil.onclick = () => veil.remove();
+  const stay = e => e && e.stopPropagation && e.stopPropagation();
+  const head = el('div', '', 'dhead');
+  const dots = button('⋮', () => sheet([['ویرایش نام', () => myName().then(settings).catch(fail)],
+    ['خروج از حساب', () => confirm('خارج می‌شوید؟') && $('out').onclick()]]));
+  head.append(el('b', 'تنظیمات'), dots, button('✕', () => veil.remove()));
+  head.onclick = stay;
+  const me_ = meHeader(), user = el('small', 'افزودن نام کاربری', 'user');
+  user.onclick = () => alert('نام کاربری هنوز اضافه نشده است.'); me_.append(user); me_.onclick = stay;
+  const look_ = read('look', {}), size = look_.size || 16;
+  const scale = el('div', '', 'scale-box'), sw = button('', () => { setLook({size: 16, custom: !look_.custom}); veil.remove(); settings(); });
+  sw.className = look_.custom ? 'toggle' : 'toggle on';
+  const pct = el('i', Math.round(size / 16 * 100) + '%'), slider = el('input', '', 'scale');
+  slider.type = 'range'; slider.min = 14; slider.max = 24; slider.value = size; slider.disabled = !look_.custom;
   slider.oninput = () => { setLook({size: +slider.value}); pct.textContent = Math.round(slider.value / 16 * 100) + '%'; };
-  const scale = el('div', '', 'scale-box'); scale.append(el('span', 'اندازهٔ رابط کاربری'), pct, slider);
-  $('main').append(meHeader(),
+  scale.append(el('span', '', 'ic i-eye'), el('span', 'اندازه رابط کاربری پیش‌فرض', 'grow'), sw, slider, pct); scale.onclick = stay;
+  box.append(head, me_,
     item('user', 'حساب کاربری من', accountPage), item('bell', 'اعلان‌ها و صداها', soundPage), item('lock', 'حریم خصوصی و امنیت', privacyPage),
-    item('chat', 'تنظیمات گفتگو', chatPage), item('folder', 'پوشه‌ها', folderList), item('gear', 'پیشرفته', advancedPage),
+    item('bubble', 'تنظیمات گفتگو', chatPage), item('folder', 'پوشه‌ها', folderList), item('sliders', 'پیشرفته', advancedPage),
     item('speaker', 'بلندگوها و دوربین', () => deviceTest().catch(() => alert('دسترسی داده نشد'))),
-    item('battery', 'باتری و انیمیشن‌ها', flip('still', settings), read('look', {}).still ? 'بدون انیمیشن' : 'عادی'),
-    item('lang', 'زبان', () => alert('فعلاً فقط فارسی در دسترس است.'), 'فارسی'), scale,
+    item('battery', 'باتری و انیمیشن‌ها', () => { flip('still', settings)(); }, look_.still ? 'بدون انیمیشن' : ''),
+    item('lang', 'زبان', () => alert('فعلاً فقط فارسی در دسترس است.'), 'فارسی'),
+    el('hr'), scale, el('hr'),
     item('help', 'راهنمای امن', () => alert('☰ منو را باز می‌کند. روی هر پیام بزنید تا منوی آن باز شود. گفت‌وگو را نگه دارید تا برگزیده شود.')),
-    item('bulb', 'امکانات امن', () => alert('گفت‌وگو، گروه، کانال، عکس، پیام صوتی، تماس صوتی و تصویری، پوشه و برگزیده.')));
+    item('bulb', 'امکانات امن', () => alert('گفت‌وگو، گروه، کانال، عکس، پیام صوتی، تماس صوتی و تصویری، پوشه و برگزیده.')),
+    item('ask', 'پرسیدن سؤال', () => alert('نشانی پشتیبانی هنوز تعیین نشده است.')));
+  veil.append(box); document.body.append(veil);
 }
 function drawer() {
   const dark = read('look', {}).dark;
@@ -296,7 +311,7 @@ function drawer() {
     ['user|مخاطبان', contacts], ['call|تماس‌ها', callsPage], ['save|پیام‌های ذخیره‌شده', () => open(me.uid, 'پیام‌های ذخیره‌شده').catch(fail)],
     ['gear|تنظیمات', settings], ['moon|حالت شب', () => setLook({dark: !dark})]], 'drawer');
   box.prepend(meHeader()); box.children[box.children.length - 1].className += dark ? ' sw on' : ' sw';
-  box.append(el('small', 'امن — نسخهٔ ۲٫۲', 'ver'));
+  box.append(el('small', 'امن — نسخهٔ ۲٫۳', 'ver'));
 }
 function folderList() {
   peer = 'folders'; screen('پوشه‌ها', false, true);
