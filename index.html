@@ -137,6 +137,10 @@ footer{direction:ltr;align-items:center}footer input{direction:rtl;border:0;bord
 .m:has(>img):not(:has(>em,>blockquote,>b)),.m.me:has(>img):not(:has(>em,>blockquote,>b)){background:none!important;box-shadow:none;padding:0;position:relative}
 .m:has(>img):not(:has(>em,>blockquote,>b))>small{position:absolute;bottom:6px;left:6px;margin:0;background:#0007;color:#fff;border-radius:10px;padding:1px 8px}
 .viewer{position:fixed;inset:0;z-index:30;background:#000e;display:flex;align-items:center;justify-content:center}.viewer img{max-width:100%;max-height:100%}
+body *{font-family:inherit}body{background-attachment:fixed!important}body[style*="background-image"]{background-size:cover!important}
+body[class*=" w"] main,body #main.chat{background:transparent!important}#side{background:#ffffffc7}.row,header,footer{background-color:#ffffffd9}.row.sel{background:var(--c)!important}
+body.dark{background-color:#555!important;background-blend-mode:multiply}.dark #side{background:#1d172bd0}.dark .row,.dark header,.dark footer{background-color:#231c33d9}
+.dialog>button.primary{background:var(--c)!important;color:#fff!important;width:80%;margin:10px auto}.dialog .row i{font-size:20px;color:var(--c)}
 </style>
 <header><button id="menu" hidden>☰</button><button id="back" hidden>→</button><b id="title">امن</b><span id="calls" hidden><button id="voice"></button><button id="video"></button></span><button id="find" hidden></button><button id="more" hidden></button><button id="out" hidden>خروج</button></header>
 <main id="main"></main><div id="reply" hidden></div><footer id="foot" hidden><button id="photo"></button><input id="text" maxlength="1900" placeholder="پیامی بنویسید…"><button id="emo"></button><button id="mic"></button><input id="file" type="file" accept="image/*" hidden><button id="send"></button></footer>

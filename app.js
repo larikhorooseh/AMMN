@@ -21,9 +21,24 @@ async function post(url, body) {
   if (!r.ok) throw Error(j.error && j.error.message || r.status);
   return j;
 }
-async function db(path, method = 'GET', body, query = '', retry = true) {
+const CACHED = /^(names|rooms|aliases|chats|profiles|photos|members)\//;
+function keep(key, value) { try { localStorage[key] = JSON.stringify(value ?? null); } catch (e) {} }
+async function db(path, method = 'GET', body, query = '') {
+  const key = 'c:' + me.uid + ':' + path;
+  if (method !== 'GET') {
+    const out = await remote(path, method, body, query);
+    delete localStorage[key]; delete localStorage[key.slice(0, key.lastIndexOf('/'))];
+    return out;
+  }
+  if (query || !CACHED.test(path)) return remote(path, method, body, query);
+  const fresh = () => remote(path).then(v => { keep(key, v); return v; });
+  if (localStorage[key] === undefined) return fresh();
+  fresh().catch(() => {});
+  return JSON.parse(localStorage[key]);
+}
+async function remote(path, method = 'GET', body, query = '', retry = true) {
   const r = await fetch(`${DB_URL}/${path}.json?auth=${me.token}${query}`, {method, body: body === undefined ? undefined : JSON.stringify(body)});
-  if (r.status === 401 && retry) { await refresh(); return db(path, method, body, query, false); }
+  if (r.status === 401 && retry) { await refresh(); return remote(path, method, body, query, false); }
   if (!r.ok) throw Error('خطای سرور ' + r.status);
   return readJson(r);
 }
@@ -45,8 +60,7 @@ function screen(title, chat, back) {
   if (live) { live.close(); live = null; }
   clearInterval(timer); $('main').replaceChildren(); $('title').textContent = title;
   stopRec(); $('foot').hidden = !chat; $('back').hidden = !back; $('out').hidden = true; $('nav').hidden = !me || chat || back; $('title').onclick = null; $('calls').hidden = true; setReply(null);
-  $('main').className = chat ? 'chat w' + (read('look', {}).w || 0) : '';
-  $('main').style.background = chat && read('look', {}).wall ? `url(${read('look', {}).wall}) center/cover` : '';
+  $('main').className = chat ? 'chat' : '';
 }
 const fail = e => alert(e instanceof TypeError ? 'به سرور وصل نشد. اینترنت یا VPN را بررسی کنید.' : e.message);
 
@@ -120,10 +134,10 @@ async function list() {
   const search = el('input', '', 'search'), rows = el('div'); search.placeholder = 'جست‌وجو';
   const fab = iconButton('', () => sheet([['گفت‌وگوی تازه', newChat], ['گروه تازه', () => newRoom('group')], ['کانال تازه', () => newRoom('channel')]]));
   fab.className = 'fab'; col.append(search, rows); pane.append(rail, col); host.append(pane, fab);
-  let items = [], round = 0;
-  const last = {};
+  let items = read('items:' + me.uid, []), round = 0;
+  const last = read('prev:' + me.uid, {});
   const favs = () => read('fav:' + me.uid, []);
-  const unread = id => last[id] && last[id].from !== me.uid && last[id].t > (read('seen:' + me.uid, {})[id] || 0);
+  const unread = id => unreadCount(id) > 0;
   const test = key => ([id, , , kind, own]) => key === 'all' || key === kind || (key === 'admin' && own) ||
     (key === 'unread' && unread(id)) || (key === 'fav' && favs().includes(id)) || (folders()[key]?.ids.includes(id));
   const show = () => {
@@ -157,7 +171,7 @@ async function list() {
         return r;
       }));
   };
-  search.oninput = show; show();
+  search.oninput = show; redraw = show; show();
   const draw = async () => {
     try {
       alias = await db('aliases/' + me.uid) || {};
@@ -174,6 +188,8 @@ async function list() {
         last[id] = Object.values(d || {})[0];
       }));
       if (two || !peer) show();
+      keep('items:' + me.uid, items);
+      keep('prev:' + me.uid, Object.fromEntries(Object.entries(last).filter(e => e[1]).map(([k, m]) => [k, {t: m.t, from: m.from, text: m.text, img: !!m.img, audio: !!m.audio, file: !!m.file}])));
     } catch (e) { rows.textContent = 'اتصال برقرار نشد: ' + e.message; }
   };
   await draw();
@@ -196,7 +212,10 @@ function look() {
   const dark = l.auto && typeof matchMedia !== 'undefined' ? matchMedia('(prefers-color-scheme: dark)').matches : l.dark;
   document.body.className = (dark ? 'dark ' : '') + (l.still ? 'still ' : '') + (l.big === false ? '' : 'big ') + 't' + (l.theme ?? 4);
   document.body.style.fontSize = (l.size || 16) + 'px';
-  document.body.style.fontFamily = ['', 'Tahoma', 'serif'][l.font || 0];
+  document.body.style.fontFamily = l.family || '';
+  document.body.className += ' w' + (l.w || 0);
+  document.body.style.backgroundImage = l.wall ? `url(${l.wall})` : '';
+  if (localStorage.fontfile && typeof FontFace !== 'undefined') new FontFace('userfont', `url(${localStorage.fontfile})`).load().then(f => document.fonts.add(f)).catch(() => {});
 }
 const setLook = change => { localStorage.look = JSON.stringify({...read('look', {}), ...change}); look(); };
 
@@ -224,18 +243,53 @@ function setReply(r) {
   $('reply').onclick = () => setReply(null);
 }
 async function forward(m) {
+  const {from, t, r, e, ...content} = m;
+  chooseChats({...content, fw: content.fw || (from === me.uid ? 'شما' : await nameOf(from))});
+}
+async function chooseChats(content) {
   try {
-    const all = await myChats();
-    sheet(all.map(([id, n]) => [n, async () => {
+    const chats = (await Promise.all((await myChats()).map(async ([id, n]) => {
+      if (!isRoom(id)) return [id, id === me.uid ? 'پیام‌های ذخیره‌شده' : n, 'شخص'];
+      const room = await db('rooms/' + id);
+      return room.type === 'channel' && room.owner !== me.uid ? null : [id, n, room.type === 'channel' ? 'کانال' : 'گروه'];
+    }))).filter(Boolean);
+    const picked = new Set(), veil = el('div', '', 'veil mid'), box = el('div', '', 'dialog'), rows = el('div'), search = el('input', '', 'search');
+    search.placeholder = 'جست‌وجو';
+    const send = button('ارسال', async () => {
+      if (!picked.size) return alert('دست‌کم یک گیرنده انتخاب کنید');
+      send.disabled = true;
       try {
-        const {from, t, r, e, ...content} = m;
-        await db('messages/' + (isRoom(id) ? id : chatId(me.uid, id)), 'POST',
-          {...content, fw: content.fw || (from === me.uid ? 'شما' : await nameOf(from)), from: me.uid, t: Date.now()});
-        if (!isRoom(id)) await db(`chats/${id}/${me.uid}`, 'PUT', true);
-        alert('بازارسال شد');
-      } catch (x) { fail(x); }
-    }]));
+        for (const id of picked) {
+          await db('messages/' + (isRoom(id) ? id : chatId(me.uid, id)), 'POST', {...content, from: me.uid, t: Date.now()});
+          if (!isRoom(id)) await db(`chats/${id}/${me.uid}`, 'PUT', true);
+          picked.delete(id);
+        }
+        veil.remove(); alert('ارسال شد');
+      } catch (x) { send.disabled = false; fail(x); }
+    });
+    const show = () => {
+      send.textContent = picked.size ? `ارسال (${picked.size})` : 'ارسال';
+      rows.replaceChildren(...chats.filter(c => c[1].includes(search.value.trim())).map(([id, n, kind]) =>
+        row(n, kind, () => { picked.has(id) ? picked.delete(id) : picked.add(id); show(); }, picked.has(id) ? '✓' : '○')));
+    };
+    search.oninput = show; show();
+    veil.onclick = e => e && e.target === veil && veil.remove();
+    send.className = 'primary';
+    box.append(el('h4', 'ارسال به…'), search, rows, send, button('لغو', () => veil.remove()));
+    veil.append(box); document.body.append(veil);
   } catch (x) { fail(x); }
+}
+function fontMenu(again) {
+  const use = family => { setLook({family}); again(); };
+  sheet([['پیش‌فرض گوشی', () => use('')], ['فونت سیستم', () => use('system-ui')], ['Tahoma', () => use('Tahoma')], ['Serif', () => use('serif')], ['Monospace', () => use('monospace')],
+    ['نام فونت نصب‌شده…', () => { const n = prompt('نام فونت:'); if (n) use(n.replace(/["';]/g, '')); }],
+    ['انتخاب فایل فونت از دستگاه', () => {
+      const input = el('input'); input.type = 'file'; input.accept = '.ttf,.otf,.woff,.woff2';
+      input.onchange = async () => {
+        try { localStorage.fontfile = await asDataUrl(input.files[0]); use('userfont'); } catch (e) { alert('فایل فونت بیش از حد بزرگ است'); }
+      };
+      input.click();
+    }]]);
 }
 const myPhone = () => {
   try { const d = atob(me.token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')).match(/"email":"(\d+)@/); return d ? '+' + d[1] : ''; } catch (e) { return ''; }
@@ -294,7 +348,7 @@ function drawer() {
     ['user|مخاطبان', contacts], ['call|تماس‌ها', callsPage], ['save|پیام‌های ذخیره‌شده', () => open(me.uid, 'پیام‌های ذخیره‌شده').catch(fail)],
     ['gear|تنظیمات', settings], ['moon|حالت شب', () => setLook({dark: !dark})]], 'drawer');
   box.prepend(meHeader()); box.children[box.children.length - 1].className += dark ? ' sw on' : ' sw';
-  box.append(el('small', 'امن — نسخهٔ ۲٫۷', 'ver'));
+  box.append(el('small', 'امن — نسخهٔ ۲٫۸', 'ver'));
 }
 async function editFolder(i) {
   const all = await myChats(), f = folders();
@@ -364,7 +418,9 @@ async function open(id, title) {
   $('video').onclick = () => startCall(id, title, true);
   if (id !== me.uid) $('title').onclick = () => room ? members(id, title, room)
     : rename(id).then(async ok => ok && open(id, await nameOf(id))).catch(fail);
-  let last = '', rev = null, busy = false, again = false, editing = null, day = '', loaded = false;
+  let last = '', rev = null, busy = false, again = false, editing = null, day = '', loaded = false, all = {};
+  const ck = 'm:' + me.uid + ':' + cid;
+  let stored = read(ck, null);
   const changed = () => db('rev/' + cid, 'PUT', Date.now());
   const hiddenKey = 'hidden:' + me.uid + ':' + cid;
   const hidden = () => read(hiddenKey, []);
@@ -386,7 +442,9 @@ async function open(id, title) {
     try {
       // an edit or delete bumps rev, and only then is the history loaded again
       const fetchNew = () => db(path, 'GET', undefined, last ? `&orderBy="$key"&startAt="${last}"` : '&orderBy="$key"&limitToLast=30');
-      let [v, data] = await Promise.all([db('rev/' + cid), fetchNew()]);
+      const fromStore = stored; stored = null;
+      if (fromStore) { again = true; rev = fromStore.rev; }
+      let [v, data] = fromStore ? [fromStore.rev, fromStore.data] : await Promise.all([db('rev/' + cid), fetchNew()]);
       if ((v || 0) !== rev) {
         const reload = rev !== null; rev = v || 0;
         if (reload) { last = ''; if (peer === id) $('main').replaceChildren(); data = await fetchNew(); }
@@ -420,10 +478,15 @@ async function open(id, title) {
         if (loaded && !mine) notify(room, title, m);
         if (!mine && blocked().includes(m.from)) { last = k; continue; }
         $('main').append(box); last = k;
-        localStorage['seen:' + me.uid] = JSON.stringify({...read('seen:' + me.uid, {}), [id]: m.t}); $('main').scrollTop = 1e9;
+        $('main').scrollTop = 1e9;
       }
+      if (peer === id && !document.hidden) markRead(id, last);
+      all = {...(last ? all : {}), ...data};
+      const recent = {rev, data: Object.fromEntries(Object.keys(all).sort().slice(-30).map(k => [k, all[k]]))};
+      try { localStorage[ck] = JSON.stringify(recent); }
+      catch (e) { for (const k of Object.keys(localStorage)) if (k.startsWith('m:')) delete localStorage[k]; keep(ck, recent); }
     } catch (e) { $('title').textContent = 'قطع اتصال'; }
-    finally { loaded = true; busy = false; if (again && peer === id) { again = false; draw(); } }
+    finally { loaded = !again; busy = false; if (again && peer === id) { again = false; draw(); } }
   };
   const put = async content => {
     try {
@@ -517,7 +580,10 @@ async function record(put) {
 
 $('send').textContent = '';
 $('back').onclick = list;
-$('out').onclick = () => { localStorage.removeItem('me'); login(); };
+$('out').onclick = () => {
+  for (const k of Object.keys(localStorage)) if (/^(c|m|items|prev):/.test(k)) delete localStorage[k];
+  localStorage.removeItem('me'); login();
+};
 window.goBack = () => peer ? (list(), true) : false;
 
 // ---- calls: WebRTC media goes device to device, the database only carries the invitation ----
@@ -759,7 +825,7 @@ function chatPage() {
   const fonts = ['پیش‌فرض', 'Tahoma', 'serif'];
   dlg('تنظیمات گفتگو', sec('پوسته‌ها'), cards, sec('تنظیمات پوسته‌ها'),
     tog('moon', 'حالت شب خودکار (مطابق دستگاه)', 'auto', false, again),
-    item('edit', 'خانوادهٔ فونت', () => { setLook({font: ((l.font || 0) + 1) % 3}); again(); }, fonts[l.font || 0]),
+    item('edit', 'فونت', () => fontMenu(again), read('look', {}).family || 'پیش‌فرض'),
     sec('پس‌زمینهٔ گفتگو'),
     item('cam', 'انتخاب از گالری', () => picker('image/*', async f => { setLook({wall: await small(f, 1000, 0.6)}); again(); })),
     item('star', 'پس‌زمینه‌های آماده', () => { setLook({w: ((l.w || 0) + 1) % 4, wall: ''}); again(); }, l.wall ? 'عکس شما' : ['ساده', 'سپیده‌دم', 'دریا', 'جنگل'][l.w || 0]),
@@ -784,7 +850,7 @@ function advancedPage() {
     item('save', 'فضای ذخیرهٔ محلی', () => {}, used + ' کیلوبایت'),
     item('end', 'پاک کردن داده‌های موقت', () => { if (!confirm('فهرست خوانده‌شده‌ها و پیام‌های پنهان‌شده پاک شود؟')) return;
       for (const k of Object.keys(localStorage)) if (/^(seen|hidden|calls):/.test(k)) delete localStorage[k]; advancedPage(); }),
-    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۲٫۷'));
+    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۲٫۸'));
 }
 function stopTest() { if (testStream) { testStream.getTracks().forEach(t => t.stop()); testStream = null; } }
 const media = video => { const l = look_(); return {audio: l.mic ? {deviceId: l.mic} : true, video: video && (l.camId ? {deviceId: l.camId} : true)}; };
@@ -827,7 +893,10 @@ const native = () => typeof window !== 'undefined' && window.Android;
 const PUSH = '-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
 const keyTime = k => [...k.slice(0, 8)].reduce((n, c) => n * 64 + PUSH.indexOf(c), 0);
 const keysOf = {}, newestOf = {};
-const unreadCount = id => (keysOf[id] || []).filter(k => keyTime(k) > (read('seen:' + me.uid, {})[id] || 0)).length;
+let redraw = null;
+const marks = () => read('rd:' + me.uid, {});
+const unreadCount = id => (keysOf[id] || []).filter(k => marks()[id] ? k > marks()[id] : keyTime(k) > (read('seen:' + me.uid, {})[id] || 0) + 120000).length;
+function markRead(id, k) { if (k && !(marks()[id] >= k)) { keep('rd:' + me.uid, {...marks(), [id]: k}); if (redraw) redraw(); } }
 // shortcut: polls key lists, so it only works while the app is alive; closed-app alerts need push (FCM)
 async function watchInbox() {
   if (!me) return;
@@ -843,6 +912,7 @@ async function watchInbox() {
       const room = isRoom(id) ? await db('rooms/' + id) : null;
       notify(room, room ? room.name : await nameOf(id), m);
     }
+    if (redraw) redraw();
   } catch (e) {}
 }
 let ringer = null;
@@ -883,14 +953,7 @@ async function checkShared() {
     const s = JSON.parse(raw); if (s.error) return alert(s.error);
     let content = s.data ? {file: {name: s.name, data: s.data}} : {text: (s.text || '').slice(0, 1900)};
     if (s.data && s.data.startsWith('data:image/')) content = {img: await shrink(await (await fetch(s.data)).blob())};
-    const all = await myChats();
-    sheet(all.map(([id, n]) => [n, async () => {
-      try {
-        await db('messages/' + (isRoom(id) ? id : chatId(me.uid, id)), 'POST', {...content, from: me.uid, t: Date.now()});
-        if (!isRoom(id)) await db(`chats/${id}/${me.uid}`, 'PUT', true);
-        await open(id, n);
-      } catch (e) { fail(e); }
-    }]));
+    await chooseChats(content);
   } catch (e) { fail(e); }
 }
 
@@ -905,4 +968,3 @@ listenCalls();
 if (localStorage.me && look_().pin) lockScreen();
 setInterval(watchInbox, 30000);
 watchInbox(); checkShared();
-if (typeof Notification !== 'undefined' && Notification.permission === 'default') document.onclick = () => { document.onclick = null; Notification.requestPermission(); };
