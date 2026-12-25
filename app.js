@@ -294,7 +294,7 @@ function drawer() {
     ['user|مخاطبان', contacts], ['call|تماس‌ها', callsPage], ['save|پیام‌های ذخیره‌شده', () => open(me.uid, 'پیام‌های ذخیره‌شده').catch(fail)],
     ['gear|تنظیمات', settings], ['moon|حالت شب', () => setLook({dark: !dark})]], 'drawer');
   box.prepend(meHeader()); box.children[box.children.length - 1].className += dark ? ' sw on' : ' sw';
-  box.append(el('small', 'امن — نسخهٔ ۲٫۶', 'ver'));
+  box.append(el('small', 'امن — نسخهٔ ۲٫۷', 'ver'));
 }
 async function editFolder(i) {
   const all = await myChats(), f = folders();
@@ -371,6 +371,9 @@ async function open(id, title) {
   const actions = (k, m, box) => sheet([
     ['پاسخ', async () => { setReply({n: m.from === me.uid ? 'شما' : await nameOf(m.from), t: snippet(m)}); $('text').focus(); }],
     ['بازارسال', () => forward(m)],
+    ...(m.img ? [['نمایش کامل عکس', () => {
+      const v = el('div', '', 'viewer'), i = el('img'); i.src = m.img; v.append(i); v.onclick = () => v.remove(); document.body.append(v);
+    }]] : []),
     ...(m.text ? [['کپی متن', () => navigator.clipboard.writeText(m.text).catch(() => prompt('متن پیام:', m.text))]] : []),
     ...(m.text && m.from === me.uid ? [['ویرایش', () => { editing = k; $('text').value = m.text; $('text').focus(); }]] : []),
     ['حذف فقط برای من', () => { localStorage[hiddenKey] = JSON.stringify([...hidden(), k]); box.remove(); }],
@@ -781,7 +784,7 @@ function advancedPage() {
     item('save', 'فضای ذخیرهٔ محلی', () => {}, used + ' کیلوبایت'),
     item('end', 'پاک کردن داده‌های موقت', () => { if (!confirm('فهرست خوانده‌شده‌ها و پیام‌های پنهان‌شده پاک شود؟')) return;
       for (const k of Object.keys(localStorage)) if (/^(seen|hidden|calls):/.test(k)) delete localStorage[k]; advancedPage(); }),
-    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۲٫۶'));
+    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۲٫۷'));
 }
 function stopTest() { if (testStream) { testStream.getTracks().forEach(t => t.stop()); testStream = null; } }
 const media = video => { const l = look_(); return {audio: l.mic ? {deviceId: l.mic} : true, video: video && (l.camId ? {deviceId: l.camId} : true)}; };
