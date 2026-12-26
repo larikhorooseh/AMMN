@@ -111,7 +111,7 @@ function sheet(options, cls) {
 }
 function row(name, sub, fn, time) {
   const r = el('div', '', 'row'), av = el('span', [...name.replace(/^\W+ /u, '')][0] || '؟', 'av'), t = el('div');
-  av.style.background = `hsl(${[...name].reduce((n, c) => n + c.codePointAt(0), 0) * 37 % 360} 55% 55%)`;
+  av.style.background = `hsl(${[...name].reduce((n, c) => n + c.codePointAt(0), 0) * 37 % 360} 88% 60%)`;
   t.append(el('b', name), el('small', sub, {'عکس': 'ic i-cam', 'پیام صوتی': 'ic i-mic', 'فایل': 'ic i-folder'}[sub])); r.append(av, t); if (time) r.append(el('i', time)); r.onclick = fn; return r;
 }
 async function rename(uid) {
@@ -354,7 +354,7 @@ function drawer() {
     ['user|مخاطبان', contacts], ['call|تماس‌ها', callsPage], ['save|پیام‌های ذخیره‌شده', () => open(me.uid, 'پیام‌های ذخیره‌شده').catch(fail)],
     ['gear|تنظیمات', settings], ['moon|حالت شب', () => setLook({dark: !dark})]], 'drawer');
   box.prepend(meHeader()); box.children[box.children.length - 1].className += dark ? ' sw on' : ' sw';
-  box.append(el('small', 'امن — نسخهٔ ۳٫۱', 'ver'));
+  box.append(el('small', 'امن — نسخهٔ ۳٫۲', 'ver'));
 }
 async function editFolder(i) {
   const all = await myChats(), f = folders();
@@ -859,7 +859,7 @@ function advancedPage() {
     item('save', 'فضای ذخیرهٔ محلی', () => {}, used + ' کیلوبایت'),
     item('end', 'پاک کردن داده‌های موقت', () => { if (!confirm('فهرست خوانده‌شده‌ها و پیام‌های پنهان‌شده پاک شود؟')) return;
       for (const k of Object.keys(localStorage)) if (/^(seen|hidden|calls):/.test(k)) delete localStorage[k]; advancedPage(); }),
-    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۳٫۱'));
+    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۳٫۲'));
 }
 function stopTest() { if (testStream) { testStream.getTracks().forEach(t => t.stop()); testStream = null; } }
 const media = video => { const l = look_(); return {audio: l.mic ? {deviceId: l.mic} : true, video: video && (l.camId ? {deviceId: l.camId} : true)}; };
@@ -1106,9 +1106,59 @@ function doodle(color) {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 function paintPattern() {
+  paintExtra();
   const set = document.body.style.setProperty;
   if (set) set.call(document.body.style, '--doodle', doodle((SKINS[look_().skin || 0] || SKINS[0])[1]));
 }
+
+
+// ---- chat settings page: font, size, colours, corners, list layout ----
+function paintExtra() {
+  const l = look_(), set = document.body.style.setProperty;
+  if (set) for (const [k, v] of [['--ink', l.ink || ''], ['--r', (l.radius ?? 17) + 'px']]) set.call(document.body.style, k, v);
+  document.body.className += (l.ink ? ' inked' : '') + (l.lines === 3 ? ' three' : '') + (l.mode ? ' ' + l.mode : '') + (l.mode === 'night' ? ' dark' : '');
+}
+function slider(key, min, max, def) {
+  const box = el('div', '', 'slide'), input = el('input', '', 'scale'), out = el('i', String(look_()[key] ?? def));
+  input.type = 'range'; input.min = min; input.max = max; input.value = look_()[key] ?? def;
+  input.oninput = () => { setLook({[key]: +input.value}); out.textContent = input.value; };
+  box.append(input, out); return box;
+}
+const block = (title, ...n) => { const c = el('div', '', 'block'); if (title) c.append(el('h4', title)); c.append(...n); return c; };
+chatPage = () => {
+  const l = look_(), again = chatPage;
+  const use = (family, familyName, file) => { setLook({family, familyName, file: file || ''}); again(); };
+  const fonts = el('div', '', 'wheel');
+  fonts.append(...[['', 'پیش‌فرض'], ...FONTS].map(([f, n]) => {
+    const b = button(n, () => use(f, f ? n : '')); b.className = (l.family || '') === f ? 'on' : ''; if (f) b.style.fontFamily = f; return b;
+  }), button('همهٔ فونت‌های دستگاه…', () => deviceFonts(use)), button('انتخاب فایل فونت…', () => fontMenu(again)));
+  const demo = el('div', '', 'demo'), a = el('div', '', 'm'), b = el('div', '', 'm me');
+  a.append(el('blockquote', 'امیر: صبح بخیر! 👋'), el('span', 'می‌دونی ساعت چنده؟')); b.append(el('span', 'تو تهران صبحه 😎'));
+  demo.append(a, b);
+  const pick = el('input'); pick.type = 'file'; pick.accept = 'image/*'; pick.hidden = true;
+  pick.onchange = async () => { try { setLook({wall: await shrink(pick.files[0])}); again(); } catch (e) { alert('عکس ذخیره نشد'); } };
+  const modes = el('div', '', 'modes');
+  modes.append(...[['', 'کلاسیک'], ['day', 'روز'], ['dim', 'تاریک'], ['night', 'شب'], ['ice', 'یخی']].map(([m, n]) => {
+    const c = button('', () => { setLook({mode: m, dark: m === 'dim', autoNight: false, wall: ''}); again(); });
+    c.className = 'mode md-' + (m || 'classic') + ((l.mode || '') === m ? ' on' : ''); c.append(el('i'), el('i'), el('u'), el('span', n)); return c;
+  }));
+  const dots = (items, now, choose, key) => {
+    const box = el('div', '', 'dots');
+    box.append(...items.map(([value, colour]) => { const d = button('', () => { choose(value); again(); }); d.style.background = colour; d.className = now === value ? 'on' : ''; return d; }));
+    const own = el('input'); own.type = 'color'; own.value = l[key] || '#2f97e6';
+    own.onchange = () => { setLook({[key]: own.value}); again(); };
+    if (key) box.append(own);
+    return box;
+  };
+  const view = el('div', '', 'views');
+  view.append(...[[2, 'دو خطی'], [3, 'سه خطی']].map(([n, t]) => { const v = button((( l.lines || 2) === n ? '◉ ' : '○ ') + t, () => { setLook({lines: n}); again(); }); return v; }));
+  dlg('تنظیمات گفتگو',
+    block('فونت', fonts), block('اندازه متن پیام', slider('size', 13, 28, 16), demo, item('cam', 'تغییر پس‌زمینه گفتگو', () => pick.click()), pick),
+    block('پوسته رنگی', modes, dots(SKINS.map((s, i) => [i, s[1]]), l.skin || 0, i => setLook({skin: i, wall: ''}))),
+    block('رنگ فونت پیام', dots([['', 'linear-gradient(135deg,#fff 50%,#222 50%)'], ['#111111', '#111'], ['#0b4f9c', '#0b4f9c'], ['#0f6b38', '#0f6b38'], ['#8a1c5c', '#8a1c5c'], ['#a3360b', '#a3360b']], l.ink || '', ink => setLook({ink}), 'ink')),
+    block('گوشه‌های پیام', slider('radius', 0, 24, 17)), block('نمای لیست گفتگوها', view),
+    block('', item('send', 'کلید ارسال', () => { setLook({ctrl: !l.ctrl}); again(); }, l.ctrl ? 'Ctrl + Enter' : 'Enter')));
+};
 
 const deviceFontReady = true;
 paintPattern();
