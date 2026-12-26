@@ -54,7 +54,8 @@ const wide = () => typeof matchMedia !== 'undefined' && matchMedia('(min-width:8
 let sideTimer = null, testStream = null;
 function screen(title, chat, back) {
   if (testStream) { testStream.getTracks().forEach(t => t.stop()); testStream = null; }
-  $('menu').hidden = true; $('back').onclick = list; $('find').hidden = !chat; $('more').hidden = !chat;
+  $('menu').hidden = !(me && title === 'امن' && !wide());
+  Array.from($('nav').children || []).forEach((b, i) => b.className = b.className.replace(' on', '') + (i === ['امن', 'مخاطبان', 'تنظیمات', 'نمایهٔ من'].indexOf(title) ? ' on' : '')); $('back').onclick = list; $('find').hidden = !chat; $('more').hidden = !chat;
   $('side').hidden = !me || !wide();
   if (!me) { clearInterval(sideTimer); $('side').replaceChildren(); }
   if (live) { live.close(); live = null; }
@@ -213,13 +214,18 @@ function look() {
   document.body.className = (dark ? 'dark ' : '') + (l.still ? 'still ' : '') + (l.big === false ? '' : 'big ') + 't' + (l.theme ?? 4);
   document.body.style.fontSize = (l.size || 16) + 'px';
   document.body.style.fontFamily = l.family || '';
+  if (l.file && typeof deviceFontReady !== 'undefined') deviceFont(l.file);
+  if (document.body.style.setProperty) document.body.style.setProperty('--k', (l.size || 16) / 16);
+  const [, accent, bubble, g1, g2, g3] = SKINS[l.skin || 0];
+  if (document.body.style.setProperty) for (const [k, v] of Object.entries({'--c': accent, '--l': bubble, '--g1': g1, '--g2': g2, '--g3': g3})) document.body.style.setProperty(k, v);
+  if (l.wall) document.body.className += ' custom';
   document.body.className += ' w' + (l.w || 0);
   document.body.style.backgroundImage = l.wall ? `url(${l.wall})` : '';
   if (localStorage.fontfile && typeof FontFace !== 'undefined') new FontFace('userfont', `url(${localStorage.fontfile})`).load().then(f => document.fonts.add(f)).catch(() => {});
 }
-const setLook = change => { localStorage.look = JSON.stringify({...read('look', {}), ...change}); look(); };
+const setLook = change => { localStorage.look = JSON.stringify({...read('look', {}), ...change}); look(); paintPattern(); };
 
-async function contacts() {
+async function old_contacts() {
   peer = null; screen('مخاطبان');
   $('main').append(row('افزودن مخاطب', 'با شماره موبایل', newChat));
   try {
@@ -227,7 +233,7 @@ async function contacts() {
     $('main').append(...all.map(([id, n]) => row(n, 'گفت‌وگو', () => open(id, n).catch(fail))));
   } catch (e) { fail(e); }
 }
-async function profile() {
+async function old_profile() {
   peer = null; screen('نمایهٔ من');
   try {
     const n = await db('names/' + me.uid) || 'بدون نام';
@@ -280,13 +286,13 @@ async function chooseChats(content) {
   } catch (x) { fail(x); }
 }
 function fontMenu(again) {
-  const use = family => { setLook({family}); again(); };
-  sheet([['پیش‌فرض گوشی', () => use('')], ['فونت سیستم', () => use('system-ui')], ['Tahoma', () => use('Tahoma')], ['Serif', () => use('serif')], ['Monospace', () => use('monospace')],
-    ['نام فونت نصب‌شده…', () => { const n = prompt('نام فونت:'); if (n) use(n.replace(/["';]/g, '')); }],
-    ['انتخاب فایل فونت از دستگاه', () => {
+  const use = (family, familyName, file) => { setLook({family, familyName, file: file || ''}); again(); };
+  pickList('فونت', [['پیش‌فرض گوشی', () => use('', '')], ...FONTS.map(([f, n]) => [n, () => use(f, n), f]),
+    ['همهٔ فونت‌های دستگاه…', () => deviceFonts(use)],
+    ['انتخاب فایل فونت…', () => {
       const input = el('input'); input.type = 'file'; input.accept = '.ttf,.otf,.woff,.woff2';
       input.onchange = async () => {
-        try { localStorage.fontfile = await asDataUrl(input.files[0]); use('userfont'); } catch (e) { alert('فایل فونت بیش از حد بزرگ است'); }
+        try { localStorage.fontfile = await asDataUrl(input.files[0]); delete loadedFonts.userfont; use('userfont', input.files[0].name); } catch (e) { alert('فایل فونت بیش از حد بزرگ است'); }
       };
       input.click();
     }]]);
@@ -312,7 +318,7 @@ function page(title, ...parts) {
 const flip = (key, again, def) => () => { setLook({[key]: !(read('look', {})[key] ?? def)}); again(); };
 const cycle = (key, n, again) => () => { setLook({[key]: ((read('look', {})[key] || 0) + 1) % n}); again(); };
 const onOff = v => v ? 'روشن' : 'خاموش';
-function settings() {
+function desktopSettings() {
   const veil = el('div', '', 'veil mid'), box = el('div', '', 'dialog');
   veil.onclick = () => veil.remove();
   const stay = e => e && e.stopPropagation && e.stopPropagation();
@@ -348,7 +354,7 @@ function drawer() {
     ['user|مخاطبان', contacts], ['call|تماس‌ها', callsPage], ['save|پیام‌های ذخیره‌شده', () => open(me.uid, 'پیام‌های ذخیره‌شده').catch(fail)],
     ['gear|تنظیمات', settings], ['moon|حالت شب', () => setLook({dark: !dark})]], 'drawer');
   box.prepend(meHeader()); box.children[box.children.length - 1].className += dark ? ' sw on' : ' sw';
-  box.append(el('small', 'امن — نسخهٔ ۲٫۸', 'ver'));
+  box.append(el('small', 'امن — نسخهٔ ۳٫۱', 'ver'));
 }
 async function editFolder(i) {
   const all = await myChats(), f = folders();
@@ -818,14 +824,17 @@ async function blockPage() {
 }
 function chatPage() {
   const l = look_(), again = chatPage, cards = el('div', '', 'themes');
-  cards.append(...[['کلاسیک', 4, false], ['آبی', 1, false], ['سبز', 2, false], ['بنفش', 0, false], ['شب', 0, true]].map(([n, t, dark]) => {
-    const b = button(n, () => { setLook({theme: t, dark, auto: false}); again(); });
-    b.className = 'card t' + t + (dark ? ' night' : ''); return b;
+  cards.append(...SKINS.map(([n, c, l_, g1, g2, g3], i) => {
+    const b = button('', () => { setLook({skin: i, wall: ''}); again(); });
+    b.className = 'skin' + ((l.skin || 0) === i ? ' on' : ''); b.style.background = `linear-gradient(160deg,${g1},${g2},${g3})`;
+    const mine = el('i'); mine.style.background = l_;
+    b.append(mine, el('i'), el('span', n)); return b;
   }));
   const fonts = ['پیش‌فرض', 'Tahoma', 'serif'];
   dlg('تنظیمات گفتگو', sec('پوسته‌ها'), cards, sec('تنظیمات پوسته‌ها'),
     tog('moon', 'حالت شب خودکار (مطابق دستگاه)', 'auto', false, again),
-    item('edit', 'فونت', () => fontMenu(again), read('look', {}).family || 'پیش‌فرض'),
+    sizeSlider(again),
+    item('edit', 'فونت', () => fontMenu(again), look_().familyName || look_().family || 'پیش‌فرض'),
     sec('پس‌زمینهٔ گفتگو'),
     item('cam', 'انتخاب از گالری', () => picker('image/*', async f => { setLook({wall: await small(f, 1000, 0.6)}); again(); })),
     item('star', 'پس‌زمینه‌های آماده', () => { setLook({w: ((l.w || 0) + 1) % 4, wall: ''}); again(); }, l.wall ? 'عکس شما' : ['ساده', 'سپیده‌دم', 'دریا', 'جنگل'][l.w || 0]),
@@ -850,7 +859,7 @@ function advancedPage() {
     item('save', 'فضای ذخیرهٔ محلی', () => {}, used + ' کیلوبایت'),
     item('end', 'پاک کردن داده‌های موقت', () => { if (!confirm('فهرست خوانده‌شده‌ها و پیام‌های پنهان‌شده پاک شود؟')) return;
       for (const k of Object.keys(localStorage)) if (/^(seen|hidden|calls):/.test(k)) delete localStorage[k]; advancedPage(); }),
-    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۲٫۸'));
+    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۳٫۱'));
 }
 function stopTest() { if (testStream) { testStream.getTracks().forEach(t => t.stop()); testStream = null; } }
 const media = video => { const l = look_(); return {audio: l.mic ? {deviceId: l.mic} : true, video: video && (l.camId ? {deviceId: l.camId} : true)}; };
@@ -880,7 +889,8 @@ function batteryPage() {
     tog('battery', 'ذخیرهٔ انرژی (فهرست دیرتر تازه شود)', 'eco', false, batteryPage));
 }
 function langPage() {
-  dlg('زبان', button('◉ فارسی — Persian', () => {}), button('○ English — به‌زودی', () => alert('ترجمهٔ انگلیسی هنوز آماده نیست.')));
+  dlg('زبان', button((look_().lang === 'en' ? '○' : '◉') + ' فارسی — Persian', () => { setLook({lang: ''}); location.reload(); }),
+    button((look_().lang === 'en' ? '◉' : '○') + ' English', () => { setLook({lang: 'en'}); location.reload(); }));
 }
 async function refused(from) {
   const l = look_();
@@ -957,6 +967,152 @@ async function checkShared() {
   } catch (e) { fail(e); }
 }
 
+// ---- phone layout and colour themes ----
+const SKINS = [['آسمان', '#2196e3', '#e3f2ff', '#a8e0e8', '#9cc3f2', '#b9b4f0'], ['جنگل', '#3f9a4e', '#e6fbd9', '#d5dc92', '#74a983', '#dbdfa9'],
+  ['غروب', '#e8722c', '#fff0d9', '#ffd59a', '#e9a36f', '#c9b77d'], ['ارغوانی', '#8a4fd0', '#f1e4ff', '#d9b4f0', '#b9a2ee', '#f0b8d8'],
+  ['گل', '#d8458a', '#ffe6f1', '#ffc3d8', '#e59ad0', '#f7c6a8'], ['دریا', '#0f9d9a', '#dcf7f3', '#9fe3d6', '#6fc0d8', '#b8e6b0'],
+  ['شکلات', '#8d5f46', '#f6e8da', '#e6cfae', '#c3a084', '#e9dcc2'], ['شفق', '#5a63d8', '#e6e8ff', '#e68ad0', '#8f9df0', '#6fd6c8']];
+function card(icon, color, title, sub, fn) {
+  const b = button('', fn), sq = el('span', '', 'sq'), t = el('span', '', 'txt');
+  b.className = 'line'; sq.style.background = color; sq.append(el('span', '', 'ic i-' + icon));
+  t.append(el('b', title)); if (sub) t.append(el('small', sub)); b.append(sq, t); return b;
+}
+const group = (...rows) => { const g = el('div', '', 'group'); g.append(...rows); return g; };
+function hero(sub) {
+  const box = el('div', '', 'hero2'), av = el('span', '؟', 'av'), name = el('b', '…');
+  box.append(av, name, el('small', sub));
+  db('names/' + me.uid).then(n => { name.textContent = n || 'بدون نام'; av.textContent = [...(n || '؟')][0]; }).catch(() => {});
+  profileOf(me.uid).then(p => paint(av, p.photo)).catch(() => {});
+  return box;
+}
+function settings() {
+  if (wide()) return desktopSettings();
+  if (document.querySelectorAll) document.querySelectorAll('.veil').forEach(v => v.remove());
+  peer = null; screen('تنظیمات');
+  $('main').append(hero(myPhone()), group(
+    card('user', '#2196e3', 'حساب کاربری', 'شماره، نام، بیوگرافی', () => accountPage()),
+    card('chat', '#f0961e', 'تنظیمات گفتگو', 'تم، پس‌زمینه، حالت شب', () => chatPage()),
+    card('key', '#38b54a', 'حریم خصوصی و امنیت', 'گذرواژه، کاربران مسدود', () => privacyPage()),
+    card('speaker', '#ec4a5a', 'اعلان‌ها', 'صدا، تماس، شمارنده', () => soundPage()),
+    card('gear', '#4a72e8', 'داده‌ها و ذخیره‌سازی', 'حافظه و پیشرفته', () => advancedPage()),
+    card('folder', '#1e9be0', 'پوشه‌ها', 'دسته‌بندی گفت‌وگوها', () => folderList()),
+    card('video', '#22aec2', 'بلندگوها و دوربین', 'آزمایش دستگاه‌ها', () => deviceTest().catch(() => alert('دسترسی داده نشد'))),
+    card('battery', '#f07c28', 'باتری و انیمیشن‌ها', '', () => batteryPage()),
+    card('lang', '#a45ad8', 'زبان', 'فارسی', () => langPage())));
+}
+async function profile() {
+  if (document.querySelectorAll) document.querySelectorAll('.veil').forEach(v => v.remove());
+  peer = null; screen('نمایهٔ من');
+  const tiles = el('div', '', 'tiles');
+  tiles.append(iconButton('cam|تغییر عکس', () => accountPage()), iconButton('edit|ویرایش نام', () => myName().then(profile).catch(fail)), iconButton('gear|تنظیمات', settings));
+  const phone = el('div', '', 'group pad'); phone.append(el('b', myPhone()), el('small', 'شماره موبایل'));
+  $('main').append(hero('آنلاین'), tiles, phone);
+}
+async function contacts() {
+  peer = null; screen('مخاطبان');
+  const list_ = group();
+  $('main').append(group(card('user', '#2196e3', 'افزودن مخاطب', '', newChat), card('call', '#38b54a', 'تماس‌های اخیر', '', () => callsPage())), list_);
+  try {
+    const all = (await myChats()).filter(c => !isRoom(c[0]) && c[0] !== me.uid);
+    list_.append(...all.map(([id, n]) => {
+      const r = row(n, 'برای گفت‌وگو بزنید', () => open(id, n).catch(fail));
+      profileOf(id).then(p => paint(r.children[0], p.photo)).catch(() => {});
+      return r;
+    }));
+  } catch (e) { fail(e); }
+}
+
+
+// ---- fonts, window size, saved session, English ----
+const FONTS = [['vazirmatn', 'وزیرمتن'], ['cairo', 'Cairo'], ['rubik', 'Rubik'], ['noto-naskh-arabic', 'نسخ'], ['amiri', 'امیری'], ['markazi-text', 'مرکزی'], ['lalezar', 'لاله‌زار']];
+const loadedFonts = {};
+function deviceFont(file) {
+  const family = 'd_' + file.replace(/\W/g, '_');
+  if (!loadedFonts[family] && typeof FontFace !== 'undefined') loadedFonts[family] = new FontFace(family, `url("file:///system/fonts/${encodeURIComponent(file)}")`).load().then(f => document.fonts.add(f)).catch(() => {});
+  return family;
+}
+function pickList(title, items) {
+  const veil = el('div', '', 'veil mid'), box = el('div', '', 'dialog'), rows = el('div'), search = el('input', '', 'search');
+  search.placeholder = 'جست‌وجو';
+  const show = () => rows.replaceChildren(...items.filter(i => i[0].toLowerCase().includes(search.value.trim().toLowerCase())).map(([label, fn, family]) => {
+    const b = button(label, () => { veil.remove(); fn(); }); b.className = 'pick'; if (family) b.style.fontFamily = family; return b;
+  }));
+  search.oninput = show; show();
+  veil.onclick = e => e && e.target === veil && veil.remove();
+  box.append(el('h4', title), search, rows); veil.append(box); document.body.append(veil);
+}
+async function deviceFonts(use) {
+  try {
+    if (native() && window.Android.listFonts) return pickList('فونت‌های دستگاه', JSON.parse(window.Android.listFonts()).sort().map(f => [f.replace(/\.[ot]tf$/i, ''), () => use(deviceFont(f), f.replace(/\.[ot]tf$/i, ''), f), deviceFont(f)]));
+    const names = [...new Set((await window.queryLocalFonts()).map(f => f.family))].sort();
+    if (!names.length) throw Error();
+    pickList('فونت‌های دستگاه', names.map(n => [n, () => use(`"${n}"`, n), `"${n}"`]));
+  } catch (e) { alert('فهرست فونت‌ها در دسترس نیست. اجازهٔ دسترسی به فونت‌ها را بدهید یا فایل فونت را انتخاب کنید.'); }
+}
+function sizeSlider(again) {
+  const box = el('div', '', 'scale-box'), size = look_().size || 16, pct = el('i', Math.round(size / .16) + '%'), input = el('input', '', 'scale');
+  input.type = 'range'; input.min = 13; input.max = 24; input.value = size;
+  input.oninput = () => { setLook({size: +input.value}); pct.textContent = Math.round(input.value / .16) + '%'; };
+  box.append(el('span', 'اندازهٔ نوشته'), pct, input); return box;
+}
+// keep the Windows window where the person left it
+if (typeof navigator !== 'undefined' && /Win/.test(navigator.platform || '') && !native() && typeof window !== 'undefined' && window.resizeTo) {
+  const w = read('win', null);
+  if (w) { window.resizeTo(w[0], w[1]); window.moveTo(w[2], w[3]); }
+  setInterval(() => { if (window.outerWidth > 300 && window.screenX > -10000) localStorage.win = JSON.stringify([window.outerWidth, window.outerHeight, window.screenX, window.screenY]); }, 1500);
+}
+// Android keeps a copy of the session outside the web storage, so an app update does not ask for the password
+if (native() && window.Android.put) {
+  for (const k of ['me', 'cred', 'look']) if (!localStorage[k] && window.Android.get(k)) localStorage[k] = window.Android.get(k);
+  setInterval(() => ['me', 'cred', 'look'].forEach(k => window.Android.put(k, localStorage[k] || '')), 2000);
+}
+const EN = Object.fromEntries(`امن=Amn|ورود=Log in|ثبت‌نام=Sign up|خروج=Log out|نام (برای ثبت‌نام)=Name (for sign up)|شماره موبایل (مثلاً 09121234567)=Mobile number|رمز (حداقل ۶ نویسه)=Password (6+ characters)|ذخیرهٔ شماره و رمز روی این دستگاه=Save number and password on this device|همه=All|خصوصی=Private|کانال=Channel|گروه=Group|مدیر=Admin|نخوانده=Unread|برگزیده=Favorite|ذخیره=Saved|منو=Menu|گفت‌وگوها=Chats|مخاطبان=Contacts|تنظیمات=Settings|نمایه=Profile|نمایهٔ من=My Profile|گروه تازه=New Group|کانال تازه=New Channel|گفت‌وگوی تازه=New Chat|تماس‌ها=Calls|پیام‌های ذخیره‌شده=Saved Messages|حالت شب=Night Mode|جست‌وجو=Search|یک گفت‌وگو را انتخاب کنید=Select a chat|پیامی بنویسید…=Write a message…|حساب کاربری=Account|حساب کاربری من=My Account|تنظیمات گفتگو=Chat Settings|حریم خصوصی و امنیت=Privacy and Security|اعلان‌ها=Notifications|اعلان‌ها و صداها=Notifications and Sounds|داده‌ها و ذخیره‌سازی=Data and Storage|پیشرفته=Advanced|پوشه‌ها=Folders|بلندگوها و دوربین=Speakers and Camera|باتری و انیمیشن‌ها=Battery and Animations|زبان=Language|فارسی=English|شماره، نام، بیوگرافی=Number, name, bio|تم، پس‌زمینه، حالت شب=Theme, wallpaper, night mode|گذرواژه، کاربران مسدود=Passcode, blocked users|صدا، تماس، شمارنده=Sounds, calls, badges|حافظه و پیشرفته=Storage|دسته‌بندی گفت‌وگوها=Sort chats into folders|آزمایش دستگاه‌ها=Test devices|موبایل=Mobile|تغییر عکس=Set Photo|ویرایش نام=Edit Name|تم‌ها=Themes|پوسته‌ها=Themes|فونت=Font|اندازهٔ نوشته=Text size|انتخاب از گالری=Choose from gallery|عکس=Photo|فایل=File|پیام صوتی=Voice message|موقعیت مکانی=Location|پاسخ=Reply|بازارسال=Forward|کپی متن=Copy text|ویرایش=Edit|حذف فقط برای من=Delete for me|حذف برای همه=Delete for everyone|ارسال=Send|لغو=Cancel|ارسال به…=Send to…|اعضا=Members|تماس تصویری=Video call|پایان=End|بی‌صدا=Mute|دوربین=Camera|خصوصی است=Private|گفت‌وگوی خصوصی=Private chat|نمایش کامل عکس=View photo|شخص=Person`.split('|').map(p => p.split('=')));
+function english(root) {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let n; (n = walk.nextNode());) {
+    const t = n.nodeValue.trim(), own = n.parentElement && n.parentElement.closest('.m span, .m blockquote, .row b, .hero2 b');
+    if (!own && EN[t]) n.nodeValue = n.nodeValue.replace(t, EN[t]);
+  }
+  for (const i of document.querySelectorAll('input[placeholder]')) if (EN[i.placeholder]) i.placeholder = EN[i.placeholder];
+}
+if (look_().lang === 'en' && typeof MutationObserver !== 'undefined') {
+  document.documentElement.lang = 'en'; document.documentElement.dir = 'ltr';
+  new MutationObserver(() => english(document.body)).observe(document.body, {subtree: true, childList: true, characterData: true});
+  english(document.body);
+}
+
+
+// ---- chat wallpaper: the app bird and its parts, repeated, turned and mirrored ----
+const PARTS = (() => {
+  const wingL = 'M150 300L470 470 540 640Z', tail = 'M330 620L540 640 120 800Z', body = 'M330 620L470 470 720 520 650 690 540 640Z',
+    wing = 'M390 150L720 520 470 470Z', fold = 'M470 470L720 520 540 640Z', neck = 'M650 690L720 520 800 360 850 420Z', beak = 'M800 360L940 415 850 420Z';
+  // [outline, centre x, centre y, size]
+  return {bird: [wingL + tail + body + wing + fold + neck + beak, 530, 475, .075], wing: [wing + 'M390 150L540 420', 555, 335, .07],
+    head: [neck + beak + 'M815 388h.1', 795, 525, .08], tail: [tail + wingL, 340, 550, .055]};
+})();
+function doodle(color) {
+  let out = '', seed = 7;
+  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const order = ['bird', 'wing', 'head', 'bird', 'tail', 'bird', 'wing', 'head'];
+  for (let row = 0; row < 7; row++) for (let col = 0; col < 7; col++) {
+    const [d, cx, cy, size] = PARTS[order[(col + row * 3) % order.length]];
+    const x = col * 52 + 26 + (row % 2 ? 7 : -7) + random() * 6 - 3, y = row * 52 + 26 + random() * 8 - 4;
+    out += `<path transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${Math.round(random() * 90 - 45)}) scale(${(random() > .5 ? 1 : -1) * size * .72} ${size * .72}) translate(${-cx} ${-cy})" d="${d}"/>`;
+    // small fillers between the figures: a ring, a feather fold or a dot
+    const fx = col * 52 + (row % 2 ? 7 : -7) + 52, fy = row * 52 + 52, kind = (row + col) % 3;
+    if (col < 6 && row < 6) out += kind === 0 ? `<circle cx="${fx}" cy="${fy}" r="2.2"/>` : kind === 1 ? `<path transform="rotate(${Math.round(random() * 360)} ${fx} ${fy})" d="M${fx - 6} ${fy + 4}L${fx} ${fy - 6} ${fx + 6} ${fy + 4} ${fx} ${fy}Z"/>` : `<path d="M${fx - 2} ${fy}h4M${fx} ${fy - 2}v4"/>`;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="364" height="364" fill="none" stroke="${color}" stroke-opacity=".34" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round">${out.replace(/<path /g, '<path vector-effect="non-scaling-stroke" ')}</svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
+}
+function paintPattern() {
+  const set = document.body.style.setProperty;
+  if (set) set.call(document.body.style, '--doodle', doodle((SKINS[look_().skin || 0] || SKINS[0])[1]));
+}
+
+const deviceFontReady = true;
+paintPattern();
+if (look_().file) deviceFont(look_().file);
 // start only after every declaration above exists
 look();
 $('nav').replaceChildren(...[['chat|گفت‌وگوها', list], ['user|مخاطبان', contacts], ['gear|تنظیمات', settings], ['user|نمایه', profile]]
