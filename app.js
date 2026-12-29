@@ -354,7 +354,7 @@ function drawer() {
     ['user|مخاطبان', contacts], ['call|تماس‌ها', callsPage], ['save|پیام‌های ذخیره‌شده', () => open(me.uid, 'پیام‌های ذخیره‌شده').catch(fail)],
     ['gear|تنظیمات', settings], ['moon|حالت شب', () => setLook({dark: !dark})]], 'drawer');
   box.prepend(meHeader()); box.children[box.children.length - 1].className += dark ? ' sw on' : ' sw';
-  box.append(el('small', 'امن — نسخهٔ ۳٫۶', 'ver'));
+  box.append(el('small', 'امن — نسخهٔ ۳٫۷', 'ver'));
 }
 async function editFolder(i) {
   const all = await myChats(), f = folders();
@@ -501,6 +501,7 @@ async function open(id, title) {
   const put = async content => {
     try {
       await db(path, 'POST', {from: me.uid, t: Date.now(), ...(replyTo && {r: replyTo}), ...content});
+      if (!room) notifyPush(id, 'msg');
       setReply(null);
       if (!room) await db(`chats/${id}/${me.uid}`, 'PUT', true);
       await draw(); return true;
@@ -673,6 +674,7 @@ async function startCall(peerId, name, video) {
     try { await db('calls/' + peerId, 'PUT', {from: me.uid, id: c.id, video, offer, t: {'.sv': 'timestamp'}}); }
     catch (e) { c.invite = false; endCall(true); return alert('تماس برقرار نشد؛ شاید مخاطب مشغول است'); }
     if (call !== c) return db('calls/' + peerId, 'DELETE');
+    notifyPush(peerId, 'call');
     watch(c);
   } catch (e) { endCall(true); alert('دوربین یا میکروفون در دسترس نیست. اجازه بدهید و دوباره تماس بگیرید.'); }
 }
@@ -796,7 +798,7 @@ function notify(room, name, m) {
 }
 function soundPage() {
   const again = soundPage;
-  dlg('اعلان‌ها و صداها', sec('تنظیمات سراسری'),
+  dlg('اعلان‌ها و صداها', item('bell', 'وضعیت اعلان فشاری', pushInfo), sec('تنظیمات سراسری'),
     typeof Notification !== 'undefined' && item('bell', 'اعلان دسکتاپ (گفت‌وگوی باز)', () => Notification.requestPermission().then(r => {
       setLook({desk: r === 'granted' && !look_().desk}); again(); }), look_().desk ? 'روشن' : 'خاموش'),
     tog('speaker', 'اجازهٔ صدا', 'sound', true, again), tog('user', 'نمایش نام در اعلان', 'nName', true, again), tog('chat', 'نمایش متن در اعلان', 'nText', true, again),
@@ -863,7 +865,7 @@ function advancedPage() {
     item('save', 'فضای ذخیرهٔ محلی', () => {}, used + ' کیلوبایت'),
     item('end', 'پاک کردن داده‌های موقت', () => { if (!confirm('فهرست خوانده‌شده‌ها و پیام‌های پنهان‌شده پاک شود؟')) return;
       for (const k of Object.keys(localStorage)) if (/^(seen|hidden|calls):/.test(k)) delete localStorage[k]; advancedPage(); }),
-    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۳٫۶'));
+    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۳٫۷'));
 }
 function stopTest() { if (testStream) { testStream.getTracks().forEach(t => t.stop()); testStream = null; } }
 const media = video => { const l = look_(); return {audio: l.mic ? {deviceId: l.mic} : true, video: video && (l.camId ? {deviceId: l.camId} : true)}; };
@@ -1178,6 +1180,27 @@ look = () => { baseLook(); paintExtra(); paintPattern(); };
 const deviceFontReady = true;
 paintPattern();
 if (look_().file) deviceFont(look_().file);
+// ---- push: tell the other phone there is a call or a message, even if its app is closed ----
+function notifyPush(to, type) {
+  if (to === me.uid || isRoom(to) || typeof RELAY === 'undefined') return;
+  fetch(RELAY + '/push', {method: 'POST', headers: {'Content-Type': 'application/json', Authorization: 'Bearer ' + me.token}, body: JSON.stringify({to, type})}).catch(() => {});
+}
+let savedPush = '';
+async function savePush() {
+  if (!me || !native() || !window.Android.get) return;
+  const token = window.Android.get('pushToken');
+  if (!token || savedPush === me.uid + token) return;
+  try { await db('pushTokens/' + me.uid, 'PUT', token); savedPush = me.uid + token; } catch (e) {}
+}
+setInterval(savePush, 5000);
+const plainLogout = $('out').onclick;
+$('out').onclick = async () => { try { if (me && native()) await db('pushTokens/' + me.uid, 'DELETE'); } catch (e) {} savedPush = ''; plainLogout(); };
+function pushInfo() {
+  const state = native() ? window.Android.get('pushStatus') || 'شروع نشده' : 'فقط در اندروید';
+  alert('وضعیت اعلان فشاری: ' + state + (savedPush ? ' (روی سرور ثبت شد)' : ''));
+  if (native() && window.Android.register) window.Android.register();
+}
+
 // start only after every declaration above exists
 look();
 $('nav').replaceChildren(...[['chat|گفت‌وگوها', list], ['user|مخاطبان', contacts], ['gear|تنظیمات', settings], ['user|نمایه', profile]]
