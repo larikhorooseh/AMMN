@@ -354,7 +354,7 @@ function drawer() {
     ['user|مخاطبان', contacts], ['call|تماس‌ها', callsPage], ['save|پیام‌های ذخیره‌شده', () => open(me.uid, 'پیام‌های ذخیره‌شده').catch(fail)],
     ['gear|تنظیمات', settings], ['moon|حالت شب', () => setLook({dark: !dark})]], 'drawer');
   box.prepend(meHeader()); box.children[box.children.length - 1].className += dark ? ' sw on' : ' sw';
-  box.append(el('small', 'امن — نسخهٔ ۳٫۲', 'ver'));
+  box.append(el('small', 'امن — نسخهٔ ۳٫۶', 'ver'));
 }
 async function editFolder(i) {
   const all = await myChats(), f = folders();
@@ -412,6 +412,7 @@ async function newRoom(type) {
     await open(id, name);
   } catch (e) { fail(e); }
 }
+let openSeq = 0;
 async function open(id, title) {
   peer = id; screen(title, true, true); $('text').value = '';
   const room = isRoom(id) ? await db('rooms/' + id) : null;
@@ -425,8 +426,10 @@ async function open(id, title) {
   if (id !== me.uid) $('title').onclick = () => room ? members(id, title, room)
     : rename(id).then(async ok => ok && open(id, await nameOf(id))).catch(fail);
   let last = '', rev = null, busy = false, again = false, editing = null, day = '', loaded = false, all = {};
+  const seq = ++openSeq;
   const ck = 'm:' + me.uid + ':' + cid;
   let stored = read(ck, null);
+  const bottom = () => { if (peer === id && seq === openSeq) $('main').scrollTop = 1e9; };
   const changed = () => db('rev/' + cid, 'PUT', Date.now());
   const hiddenKey = 'hidden:' + me.uid + ':' + cid;
   const hidden = () => read(hiddenKey, []);
@@ -441,7 +444,7 @@ async function open(id, title) {
     ['حذف فقط برای من', () => { localStorage[hiddenKey] = JSON.stringify([...hidden(), k]); box.remove(); }],
     ...(m.from === me.uid ? [['حذف برای همه', async () => {
       if (!confirm('همین یک پیام برای همه حذف شود؟')) return;
-      try { await db(`${path}/${k}`, 'DELETE'); await changed(); await draw(); } catch (e) { fail(e); }
+      try { await db(`${path}/${k}`, 'DELETE'); delete all[k]; box.remove(); keep(ck, {rev: null, data: all}); await changed(); await draw(); } catch (e) { fail(e); }
     }]] : [])]);
   const draw = async () => {
     if (busy) { again = true; return; } busy = true;
@@ -453,7 +456,7 @@ async function open(id, title) {
       let [v, data] = fromStore ? [fromStore.rev, fromStore.data] : await Promise.all([db('rev/' + cid), fetchNew()]);
       if ((v || 0) !== rev) {
         const reload = rev !== null; rev = v || 0;
-        if (reload) { last = ''; if (peer === id) $('main').replaceChildren(); data = await fetchNew(); }
+        if (reload) { last = ''; all = {}; if (peer === id) $('main').replaceChildren(); data = await fetchNew(); }
       }
       data = data || {};
       if (!last) day = '';
@@ -465,7 +468,7 @@ async function open(id, title) {
         if (m.fw) box.append(el('em', 'بازارسال از ' + m.fw));
         if (m.r) box.append(el('blockquote', m.r.n + ': ' + m.r.t));
         if (m.text) box.append(el('span', m.text, /^(\p{Extended_Pictographic}|\uFE0F){1,6}$/u.test(m.text) ? 'emo' : ''));
-        else if (m.img) { const i = el('img'); i.src = m.img; box.append(i); }
+        else if (m.img) { const i = el('img'); i.onload = bottom; i.src = m.img; box.append(i); }
         else if (m.file) {
           const f = iconButton('folder|' + m.file.name, () => {}); f.className += ' file';
           f.onclick = e => { if (e) e.stopPropagation(); saveFile(m.file); };
@@ -478,7 +481,7 @@ async function open(id, title) {
           if (e && e.preventDefault) e.preventDefault();
           if (!document.querySelector || !document.querySelector('.veil')) actions(k, m, box);
         };
-        if (peer !== id) return;
+        if (peer !== id || seq !== openSeq) return;
         const d = new Date(m.t).toLocaleDateString('fa-IR', {month: 'long', day: 'numeric'});
         if (d !== day) { day = d; $('main').append(el('div', d, 'day')); }
         if (loaded && !mine) notify(room, title, m);
@@ -486,8 +489,9 @@ async function open(id, title) {
         $('main').append(box); last = k;
         $('main').scrollTop = 1e9;
       }
+      if (typeof setTimeout !== 'undefined') { setTimeout(bottom, 100); if (!loaded) setTimeout(bottom, 600); }
       if (peer === id && !document.hidden) markRead(id, last);
-      all = {...(last ? all : {}), ...data};
+      all = {...all, ...data};
       const recent = {rev, data: Object.fromEntries(Object.keys(all).sort().slice(-30).map(k => [k, all[k]]))};
       try { localStorage[ck] = JSON.stringify(recent); }
       catch (e) { for (const k of Object.keys(localStorage)) if (k.startsWith('m:')) delete localStorage[k]; keep(ck, recent); }
@@ -859,7 +863,7 @@ function advancedPage() {
     item('save', 'فضای ذخیرهٔ محلی', () => {}, used + ' کیلوبایت'),
     item('end', 'پاک کردن داده‌های موقت', () => { if (!confirm('فهرست خوانده‌شده‌ها و پیام‌های پنهان‌شده پاک شود؟')) return;
       for (const k of Object.keys(localStorage)) if (/^(seen|hidden|calls):/.test(k)) delete localStorage[k]; advancedPage(); }),
-    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۳٫۲'));
+    sec('نسخه'), item('help', 'نسخهٔ برنامه', () => {}, '۳٫۶'));
 }
 function stopTest() { if (testStream) { testStream.getTracks().forEach(t => t.stop()); testStream = null; } }
 const media = video => { const l = look_(); return {audio: l.mic ? {deviceId: l.mic} : true, video: video && (l.camId ? {deviceId: l.camId} : true)}; };
@@ -904,9 +908,20 @@ const PUSH = '-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz';
 const keyTime = k => [...k.slice(0, 8)].reduce((n, c) => n * 64 + PUSH.indexOf(c), 0);
 const keysOf = {}, newestOf = {};
 let redraw = null;
-const marks = () => read('rd:' + me.uid, {});
+const readMarks = {};
+const marks = () => readMarks[me.uid] || (readMarks[me.uid] = read('rd:' + me.uid, {}));
 const unreadCount = id => (keysOf[id] || []).filter(k => marks()[id] ? k > marks()[id] : keyTime(k) > (read('seen:' + me.uid, {})[id] || 0) + 120000).length;
-function markRead(id, k) { if (k && !(marks()[id] >= k)) { keep('rd:' + me.uid, {...marks(), [id]: k}); if (redraw) redraw(); } }
+function markRead(id, k) {
+  if (native() && window.Android.clear) window.Android.clear();
+  if (!k || marks()[id] >= k) return;
+  marks()[id] = k;
+  const save = () => { localStorage['rd:' + me.uid] = JSON.stringify(marks()); };
+  try { save(); } catch (e) { // storage full: drop cached copies, they can be downloaded again
+    for (const x of Object.keys(localStorage)) if (/^(m|c):/.test(x)) delete localStorage[x];
+    try { save(); } catch (e2) {}
+  }
+  if (redraw) redraw();
+}
 // shortcut: polls key lists, so it only works while the app is alive; closed-app alerts need push (FCM)
 async function watchInbox() {
   if (!me) return;
@@ -971,7 +986,8 @@ async function checkShared() {
 const SKINS = [['آسمان', '#2196e3', '#e3f2ff', '#a8e0e8', '#9cc3f2', '#b9b4f0'], ['جنگل', '#3f9a4e', '#e6fbd9', '#d5dc92', '#74a983', '#dbdfa9'],
   ['غروب', '#e8722c', '#fff0d9', '#ffd59a', '#e9a36f', '#c9b77d'], ['ارغوانی', '#8a4fd0', '#f1e4ff', '#d9b4f0', '#b9a2ee', '#f0b8d8'],
   ['گل', '#d8458a', '#ffe6f1', '#ffc3d8', '#e59ad0', '#f7c6a8'], ['دریا', '#0f9d9a', '#dcf7f3', '#9fe3d6', '#6fc0d8', '#b8e6b0'],
-  ['شکلات', '#8d5f46', '#f6e8da', '#e6cfae', '#c3a084', '#e9dcc2'], ['شفق', '#5a63d8', '#e6e8ff', '#e68ad0', '#8f9df0', '#6fd6c8']];
+  ['شکلات', '#8d5f46', '#f6e8da', '#e6cfae', '#c3a084', '#e9dcc2'], ['شفق', '#5a63d8', '#e6e8ff', '#e68ad0', '#8f9df0', '#6fd6c8'],
+  ['سیاه‌وسفید', '#333333', '#e9e9e9', '#ffffff', '#ffffff', '#ffffff']];
 function card(icon, color, title, sub, fn) {
   const b = button('', fn), sq = el('span', '', 'sq'), t = el('span', '', 'txt');
   b.className = 'line'; sq.style.background = color; sq.append(el('span', '', 'ic i-' + icon));
@@ -1083,40 +1099,36 @@ if (look_().lang === 'en' && typeof MutationObserver !== 'undefined') {
 
 
 // ---- chat wallpaper: the app bird and its parts, repeated, turned and mirrored ----
-const PARTS = (() => {
-  const wingL = 'M150 300L470 470 540 640Z', tail = 'M330 620L540 640 120 800Z', body = 'M330 620L470 470 720 520 650 690 540 640Z',
-    wing = 'M390 150L720 520 470 470Z', fold = 'M470 470L720 520 540 640Z', neck = 'M650 690L720 520 800 360 850 420Z', beak = 'M800 360L940 415 850 420Z';
-  // [outline, centre x, centre y, size]
-  return {bird: [wingL + tail + body + wing + fold + neck + beak, 530, 475, .075], wing: [wing + 'M390 150L540 420', 555, 335, .07],
-    head: [neck + beak + 'M815 388h.1', 795, 525, .08], tail: [tail + wingL, 340, 550, .055]};
-})();
+// chat wallpaper, geometry taken from the owner's birds.dwg: rows of birds, every other row mirrored
+const BIRD = 'M0 0L4.5 2.4 3.4-2.1 7.9 3.1 9.1.8 11 1.6 9.8 1.7 7 5.4 5.4 4.7-.4 6.9 2.5 4.4 3.7 3.2ZM4.5 2.4L7 3.6M9.3 1.2h.01';
+const CELL = {w: 15.416, h: 27.224, mirrorX: -11.11, mirrorY: 13.612};
 function doodle(color) {
-  let out = '', seed = 7;
-  const random = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-  const order = ['bird', 'wing', 'head', 'bird', 'tail', 'bird', 'wing', 'head'];
-  for (let row = 0; row < 7; row++) for (let col = 0; col < 7; col++) {
-    const [d, cx, cy, size] = PARTS[order[(col + row * 3) % order.length]];
-    const x = col * 52 + 26 + (row % 2 ? 7 : -7) + random() * 6 - 3, y = row * 52 + 26 + random() * 8 - 4;
-    out += `<path transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${Math.round(random() * 90 - 45)}) scale(${(random() > .5 ? 1 : -1) * size * .72} ${size * .72}) translate(${-cx} ${-cy})" d="${d}"/>`;
-    // small fillers between the figures: a ring, a feather fold or a dot
-    const fx = col * 52 + (row % 2 ? 7 : -7) + 52, fy = row * 52 + 52, kind = (row + col) % 3;
-    if (col < 6 && row < 6) out += kind === 0 ? `<circle cx="${fx}" cy="${fy}" r="2.2"/>` : kind === 1 ? `<path transform="rotate(${Math.round(random() * 360)} ${fx} ${fy})" d="M${fx - 6} ${fy + 4}L${fx} ${fy - 6} ${fx + 6} ${fy + 4} ${fx} ${fy}Z"/>` : `<path d="M${fx - 2} ${fy}h4M${fx} ${fy - 2}v4"/>`;
+  const mode = look_().mode, dark = /\bdark\b/.test(String(document.body.className));
+  const [stroke, line, fill] = dark ? ['#ffffff', .15, .035] : mode === 'day' ? [color, .45, .1] : mode === 'ice' ? ['#7a6a55', .34, .08] : [color, .34, .08];
+  let out = '';
+  for (let i = -1; i <= 2; i++) for (let j = -1; j <= 1; j++) {
+    const x = 1 + i * CELL.w, y = 4 + j * CELL.h;
+    out += `<use href="#b" transform="translate(${x} ${y})"/><use href="#b" transform="translate(${x + 22 + CELL.mirrorX} ${y + CELL.mirrorY}) scale(-1 1)"/>`;
   }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="364" height="364" fill="none" stroke="${color}" stroke-opacity=".34" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round">${out.replace(/<path /g, '<path vector-effect="non-scaling-stroke" ')}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${(CELL.w * 3.4).toFixed(2)}" height="${(CELL.h * 3.4).toFixed(2)}" viewBox="0 0 ${CELL.w} ${CELL.h}" fill="${stroke}" fill-opacity="${fill}" stroke="${stroke}" stroke-opacity="${line}" stroke-linejoin="round" stroke-linecap="round"><defs><path id="b" vector-effect="non-scaling-stroke" stroke-width="1" d="${BIRD}"/></defs>${out}</svg>`;
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 }
 function paintPattern() {
-  paintExtra();
   const set = document.body.style.setProperty;
   if (set) set.call(document.body.style, '--doodle', doodle((SKINS[look_().skin || 0] || SKINS[0])[1]));
 }
 
 
 // ---- chat settings page: font, size, colours, corners, list layout ----
+function readable(ink) {
+  if (!ink) return false;
+  const [r, g, b] = [1, 3, 5].map(i => parseInt(ink.slice(i, i + 2), 16)), light = (r * 3 + g * 6 + b) / 2550;
+  return / dark/.test(' ' + document.body.className + (look_().mode === 'night' ? ' dark' : '')) ? light > .5 : light < .75;
+}
 function paintExtra() {
   const l = look_(), set = document.body.style.setProperty;
-  if (set) for (const [k, v] of [['--ink', l.ink || ''], ['--r', (l.radius ?? 17) + 'px']]) set.call(document.body.style, k, v);
-  document.body.className += (l.ink ? ' inked' : '') + (l.lines === 3 ? ' three' : '') + (l.mode ? ' ' + l.mode : '') + (l.mode === 'night' ? ' dark' : '');
+  if (set) for (const [k, v] of [['--ink', readable(l.ink) ? l.ink : ''], ['--r', (l.radius ?? 17) + 'px']]) set.call(document.body.style, k, v);
+  document.body.className += (readable(l.ink) ? ' inked' : '') + (l.lines === 3 ? ' three' : '') + (l.mode ? ' th-' + l.mode : '') + (l.mode === 'night' ? ' dark' : '');
 }
 function slider(key, min, max, def) {
   const box = el('div', '', 'slide'), input = el('input', '', 'scale'), out = el('i', String(look_()[key] ?? def));
@@ -1160,6 +1172,9 @@ chatPage = () => {
     block('', item('send', 'کلید ارسال', () => { setLook({ctrl: !l.ctrl}); again(); }, l.ctrl ? 'Ctrl + Enter' : 'Enter')));
 };
 
+// every repaint resets the body classes, so the extra ones are added right after it
+const baseLook = look;
+look = () => { baseLook(); paintExtra(); paintPattern(); };
 const deviceFontReady = true;
 paintPattern();
 if (look_().file) deviceFont(look_().file);
